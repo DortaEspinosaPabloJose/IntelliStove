@@ -92,8 +92,77 @@ This organization centralizes system management and facilitates the integration 
 - The central server is the main communication point of the system.
 - Appliance controllers should operate independently of the user interface.
 - The user interface should not communicate directly with appliance controllers.
-- Communication protocols and a formats must be defined before implementing the corresponding integrations.
+- Communication protocols and data formats must be defined before implementing the corresponding integrations.
 - New appliances should be integrable without requiring significant modifications to the existing system.
 
-The architecture is subject to change as the project develops and implementation requirements become clearer.
+## 6. Software Design Patterns
 
+In addition to the architectural patterns, the project explicitly incorporates two software design patterns:
+
+- Observer.
+- Builder.
+
+These patterns address specific implementation problems and help maintain modularity, extensibility and maintainability.
+
+### 6.1. Observer Pattern
+
+The Observer pattern establishes a one-to-many relationship between objects. When an object changes its state, all registered observers are notified automatically.
+
+In this project, the pattern is used to manage changes in appliance data and state.
+
+The central server can notify different components whenever an appliance sends new information or changes its operating state.
+
+For example, when a refrigerator reports a new temperature reading, the server can notify several interested components:
+
+- Data storage: Saves the new reading.
+- Monitoring system: Checks whether the reading is within the expected range.
+- Notification system: Alerts the user when a relevant condition is detected.
+
+#### 6.1.1. Main Components
+
+- Subject: Maintains the list of registered observers and notifies them when relevant changes occur.
+- Observer: Defines the interface that interested components must implement to receive notifications.
+- Concrete Observer: Implements the observer interface and performs a specific action when notified.
+
+#### 6.1.2. Implementation Considerations
+
+- Observers should be able to register and unregister themselves.
+- The subject should not depend on the concrete implementations of its observers.
+- Notifications should contain enough information for observers to process the event.
+- The pattern should be used for internal event notifications, without coupling it to a specific network communication protocol.
+
+### 6.2. Builder Pattern
+
+The Builder pattern separates the construction of complex objects from their representation. It allows objects to be created step by step, avoiding constructors with excessive parameters.
+
+In this project, the pattern is used when constructing objects representing appliances, sensor readings and configuration requests.
+
+These objects may contain several attributes, some of which are optional depending on the appliance or the information available.
+
+For example, an appliance may require an identifier and a name but have optional attributes such as manufacturer, model, network address or available sensors.
+
+The Builder pattern allows these objects to be constructed incrementally while validating the required attributes before creation.
+
+#### 6.2.1. Main Components
+
+- Product: The object that needs to be constructed.
+- Builder: Defines the methods required to configure the different attributes and build the product.
+- Concrete Builder: Implements the construction process and creates the final object.
+
+#### 6.2.2. Implementation Considerations
+
+- Use the Builder pattern for objects with several attributes or optional parameters.
+- Validate required attributes before creating the final object.
+- Prefer immutable objects when possible.
+- Avoid introducing builders for simple objects that can be constructed easily using a regular constructor.
+- Keep object construction separate from the business logic that uses the object.
+
+## 7. Pattern Usage Guidelines
+
+- MVC and Client-Server define the overall organization of the system.
+- Observer manages notifications between components when relevant events occur.
+- Builder manages the construction of complex objects.
+- Design patterns should be applied where they solve an actual problem rather than being introduced unnecessarily.
+- New patterns may be proposed when they provide a clear benefit, subject to human approval.
+
+The architecture is subject to change as the project develops and implementation requirements become clearer.

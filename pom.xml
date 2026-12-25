@@ -45,4 +45,42 @@
         </plugins>
     </build>
 
+    <profiles>
+        <profile>
+            <id>uml</id>
+            <build>
+                <plugins>
+                    <plugin>
+                        <groupId>it.mulders.puml</groupId>
+                        <artifactId>plantuml-maven-plugin</artifactId>
+                        <version>0.4.2</version>
+                        <dependencies>
+                            <dependency>
+                                <groupId>it.mulders.puml</groupId>
+                                <artifactId>plantuml-v1-adapter</artifactId>
+                                <version>0.4.2</version>
+                            </dependency>
+                            <dependency>
+                                <groupId>net.sourceforge.plantuml</groupId>
+                                <artifactId>plantuml</artifactId>
+                                <version>1.2026.10</version>
+                            </dependency>
+                        </dependencies>
+                        <configuration>
+                            <format>svg</format>
+                            <sourceFiles>
+                                <directory>${project.basedir}/docs/uml</directory>
+                                <includes>
+                                    <include>*.puml</include>
+                                </includes>
+                            </sourceFiles>
+                            <outputDirectory>${project.basedir}/docs/uml</outputDirectory>
+                            <stripPath>${project.basedir}/docs/uml</stripPath>
+                        </configuration>
+                    </plugin>
+                </plugins>
+            </build>
+        </profile>
+    </profiles>
+
 </project>

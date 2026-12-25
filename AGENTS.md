@@ -205,6 +205,7 @@ Documentation must be kept up to date as the project evolves. Agents are respons
 - `AGENTS.md`: Development guidelines, workflow and instructions for AI agents.
 - `agents/ARCHITECTURE.md`: System architecture, architectural patterns and component responsibilities.
 - `docs/API.md`: HTTP/JSON contract implemented by the central server.
+- `docs/uml/README.md`: PlantUML diagrams for the major system modules and regeneration instructions.
 
 Additional documentation should be placed in an appropriate directory according to its purpose.
 
@@ -221,6 +222,15 @@ When implementing a feature or making significant changes:
 
 Documentation changes are subject to the same Git branching and human approval rules as source code changes.
 
+### 7.4. UML Diagrams
+
+- Maintain a PlantUML diagram for each major module: central server, appliance controllers and clients.
+- Store diagram sources and rendered SVGs in `docs/uml/`, and embed them in `docs/uml/README.md`.
+- Do not edit generated `.puml` or `.svg` files manually.
+- Regenerate diagrams with `./scripts/generate-uml.sh`. The script runs `scripts/generate_uml.py` to produce the `.puml` files and `mvn -Puml plantuml:generate` to render them to SVG.
+- Implemented modules use class diagrams generated from `src/main/java`. Modules without implementation classes use component diagrams explicitly marked as planned.
+- Regenerate and commit the diagrams together with changes to Java sources that affect them.
+
 ## 8. Project Status
 
 The project is in an early development stage.
@@ -232,7 +242,7 @@ The central server foundation is implemented in a single Maven module:
 - In-memory appliance repository and telemetry history store.
 - HTTP/JSON endpoints for appliance registration, telemetry ingestion and appliance queries (see `docs/API.md`).
 
-User interface and appliance controller components have not been implemented yet. Persistence, configuration endpoints and command dispatch are not implemented.
+User interface and appliance controller components have not been implemented yet. Their PlantUML diagrams in `docs/uml/` are placeholders explicitly marked as planned. Persistence, configuration endpoints and command dispatch are not implemented.
 
 Do not assume the existence of modules, classes, services, interfaces or configurations that have not yet been created.
 

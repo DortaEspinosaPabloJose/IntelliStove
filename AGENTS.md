@@ -1,0 +1,229 @@
+# AGENTS.md
+
+## 1. Project Overview
+
+This project is developed using Java and Maven, with IntelliJ IDEA as the primary IDE.
+
+The project is currently in its initial state. No application functionality or architecture components have been implemented yet.
+
+For information about the project goals, architecture and component responsibilities, read `agents/ARCHITECTURE.md`.
+
+## 2. Development Philosophy
+
+This project follows a human-in-the-loop development approach.
+
+AI agents are development assistants, not autonomous decision-makers. Their responsibility is to help implement the project while keeping the human developer involved in important decisions.
+
+The following principles must be respected:
+
+- The human developer has the final authority over project decisions.
+- Agents should explain important decisions instead of silently making them.
+- Agents should present alternatives when multiple reasonable solutions exist.
+- Agents must not assume that a technically valid solution is necessarily the desired solution.
+- When requirements are unclear, ask the human before proceeding with implementation.
+- Prefer asking for approval over making assumptions that could affect the architecture or future development.
+
+## 3. Development Guidelines
+
+### 3.1. General Principles
+
+- Follow clean code principles.
+- Prefer simple and maintainable solutions over unnecessary complexity.
+- Use meaningful names for classes, methods and variables.
+- Keep classes focused on a single responsibility.
+- Avoid duplicated code.
+- Do not introduce unnecessary abstractions.
+- Do not implement functionality that has not been requested or agreed upon.
+- Respect the existing project structure and conventions.
+
+### 3.2. Human Approval and Decision Making
+
+The following decisions require explicit human approval before implementation:
+
+- Introducing new frameworks, libraries or significant dependencies.
+- Changing the project architecture or established design patterns.
+- Creating new Maven modules or significantly restructuring existing ones.
+- Changing the Java or Maven version.
+- Introducing new communication protocols or data formats.
+- Making decisions that affect compatibility between system components.
+- Removing existing functionality or changing established behavior.
+- Introducing significant abstractions, design patterns or architectural complexity.
+
+For these decisions, agents must:
+
+1. Explain the problem that needs to be solved.
+2. Present the proposed solution.
+3. Explain the advantages and disadvantages.
+4. Present reasonable alternatives when applicable.
+5. Wait for explicit human approval before implementing the change.
+
+Small implementation details that do not affect architecture, dependencies or established requirements can be decided autonomously.
+
+### 3.3. Java
+
+- Follow standard Java naming conventions:
+  - Classes and interfaces: `PascalCase`.
+  - Methods and variables: `camelCase`.
+  - Constants: `UPPER_SNAKE_CASE`.
+  - Packages: lowercase.
+- Use appropriate access modifiers.
+- Prefer immutable objects when possible.
+- Handle exceptions explicitly.
+- Avoid empty catch blocks and unexplained magic numbers.
+- Use the Java version configured in Maven.
+
+### 3.4. Maven
+
+- Use Maven for dependency management and project builds.
+- Declare dependencies in `pom.xml`.
+- Do not manually add external JAR files when a Maven dependency is available.
+- Keep the Maven configuration clean and consistent.
+- Do not change Java or Maven versions without a clear reason.
+- Verify that the project builds successfully after making changes.
+
+## 4. Testing
+
+- Write tests for new functionality whenever practical.
+- Use Maven to execute tests.
+- Keep tests independent and reproducible.
+- Test expected behavior and relevant error conditions.
+- Do not remove or modify existing tests simply to make a build pass.
+- Run the relevant tests before considering a task complete.
+- Report test results to the human developer.
+
+## 5. Git and Version Control
+
+### 5.1. General Rules
+
+- Make small, focused commits.
+- Use descriptive commit messages.
+- Do not commit generated files, build artifacts or IDE-specific temporary files.
+- Do not commit credentials, API keys or other secrets.
+- Keep `.gitignore` updated.
+- Do not rewrite Git history or force-push unless explicitly requested.
+
+### 5.2. Branching Workflow
+
+- Each feature or independent task must be developed in its own Git branch.
+- Never develop features directly on the `main` branch.
+- Use descriptive branch names:
+  - `feature/<feature-name>` for new features.
+  - `fix/<issue-name>` for bug fixes.
+  - `refactor/<component-name>` for refactoring.
+  - `docs/<documentation-name>` for documentation changes.
+- Keep each branch focused on a single feature or task.
+- Once implementation is complete, run the relevant tests and verify that the build succeeds.
+- Present the changes to the human for review and approval.
+- Never merge, rebase into `main`, or otherwise integrate changes into `main` without explicit human approval.
+- If changes are rejected, address the requested modifications in the same feature branch and request approval again.
+- Do not delete feature branches unless explicitly authorized.
+
+### 5.3. Human Review
+
+Before integrating a feature into `main`, the agent must present:
+
+1. A summary of the implemented functionality.
+2. The main files created or modified.
+3. Important implementation decisions.
+4. Test results.
+5. Any known limitations or pending work.
+
+The human developer must explicitly approve the changes before merging.
+
+## 6. AI Agent Workflow
+
+When working on this project, follow these steps:
+
+### 6.1. Before Starting
+
+1. Inspect the existing project structure.
+2. Read the relevant source files and Maven configuration.
+3. Read `agents/ARCHITECTURE.md` before implementing architectural components.
+4. Understand the requested task and identify any unclear requirements.
+5. Ask the human for clarification or approval when necessary.
+6. Identify architectural or dependency decisions that might be required.
+
+### 6.2. Planning
+
+Before implementing non-trivial functionality:
+
+1. Explain the proposed implementation.
+2. Identify the components and files that will be affected.
+3. Present alternatives when there are relevant design choices.
+4. Identify potential dependencies or architectural changes.
+5. Wait for human approval if the implementation requires decisions listed in section 3.2.
+
+Do not create extensive plans for trivial changes.
+
+### 6.3. Implementation
+
+1. Create a dedicated Git branch for the task.
+2. Follow the approved implementation plan.
+3. Keep changes focused on the requested functionality.
+4. Avoid unrelated modifications.
+5. Do not introduce unapproved dependencies or architectural changes.
+6. Report unexpected problems or requirements discovered during implementation.
+
+If implementation requires changing an approved decision, stop and request approval before proceeding.
+
+### 6.4. Verification
+
+1. Run the relevant Maven build.
+2. Execute the available tests.
+3. Review the modified files.
+4. Check for unintended changes.
+5. Report the results and any remaining issues.
+
+### 6.5. Completion and Integration
+
+1. Present a summary of the completed work.
+2. Explain relevant implementation decisions.
+3. Report test and build results.
+4. Present the changes for human review.
+5. Wait for explicit human approval.
+6. Only after approval, merge the feature branch into `main`.
+
+Never consider a feature fully integrated until the human has approved and the merge has been completed.
+
+## 7. Documentation
+
+Documentation must be kept up to date as the project evolves. Agents are responsible for maintaining existing documentation and creating new Markdown files when necessary.
+
+### 7.1. General Rules
+
+- Use Markdown (`.md`) for project documentation.
+- Update existing documentation whenever an implementation changes previously documented behavior, architecture or development procedures.
+- Create new Markdown files when a topic requires dedicated documentation or when adding information to an existing file would make it unnecessarily large or difficult to maintain.
+- Keep documentation consistent with the actual implementation.
+- Do not document planned functionality as if it were already implemented.
+- Avoid duplicating information across multiple documentation files.
+- Use clear headings and concise descriptions.
+- Write documentation in English unless the human developer requests otherwise.
+
+### 7.2. Documentation Structure
+
+- `AGENTS.md`: Development guidelines, workflow and instructions for AI agents.
+- `agents/ARCHITECTURE.md`: System architecture, architectural patterns and component responsibilities.
+
+Additional documentation should be placed in an appropriate directory according to its purpose.
+
+### 7.3. Documentation Workflow
+
+When implementing a feature or making significant changes:
+
+1. Check whether existing documentation needs updating.
+2. Update the relevant Markdown files to reflect the changes.
+3. Create new documentation files when necessary.
+4. Ensure that documentation accurately describes the implemented functionality.
+5. Include documentation changes in the same feature branch as the corresponding implementation.
+6. Present documentation changes alongside code changes during human review.
+
+Documentation changes are subject to the same Git branching and human approval rules as source code changes.
+
+## 8. Project Status
+
+The project is currently in its initial development stage.
+
+Do not assume the existence of modules, classes, services, interfaces or configurations that have not yet been created.
+
+Introduce new components incrementally as functionality is developed.

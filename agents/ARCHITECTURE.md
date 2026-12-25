@@ -165,4 +165,14 @@ The Builder pattern allows these objects to be constructed incrementally while v
 - Design patterns should be applied where they solve an actual problem rather than being introduced unnecessarily.
 - New patterns may be proposed when they provide a clear benefit, subject to human approval.
 
+## 8. UML Diagrams
+
+PlantUML diagrams document the structure of the three major modules:
+
+- Central server: class diagram generated from the implemented Java classes.
+- Appliance controllers: placeholder component diagram marked as planned until implementation classes exist.
+- Clients (User Interface): placeholder component diagram marked as planned until implementation classes exist.
+
+The diagram sources and rendered SVGs are stored in `docs/uml/` and embedded in `docs/uml/README.md`. Run `./scripts/generate-uml.sh` after Java source changes that affect a module diagram. The `.puml` and `.svg` files are generated and must not be edited manually.
+
 The architecture is subject to change as the project develops and implementation requirements become clearer.

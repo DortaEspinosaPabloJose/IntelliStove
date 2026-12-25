@@ -4,7 +4,7 @@
 
 This project is developed using Java and Maven, with IntelliJ IDEA as the primary IDE.
 
-The project is currently in its initial state. No application functionality or architecture components have been implemented yet.
+The project is in an early development stage. The first implemented component is the central server foundation, which provides an in-memory appliance registry and an HTTP/JSON telemetry contract. User interface and appliance controller components have not been implemented yet.
 
 For information about the project goals, architecture and component responsibilities, read `agents/ARCHITECTURE.md`.
 
@@ -204,6 +204,7 @@ Documentation must be kept up to date as the project evolves. Agents are respons
 
 - `AGENTS.md`: Development guidelines, workflow and instructions for AI agents.
 - `agents/ARCHITECTURE.md`: System architecture, architectural patterns and component responsibilities.
+- `docs/API.md`: HTTP/JSON contract implemented by the central server.
 
 Additional documentation should be placed in an appropriate directory according to its purpose.
 
@@ -222,7 +223,16 @@ Documentation changes are subject to the same Git branching and human approval r
 
 ## 8. Project Status
 
-The project is currently in its initial development stage.
+The project is in an early development stage.
+
+The central server foundation is implemented in a single Maven module:
+
+- Immutable domain objects with builders (`Appliance`, `SensorReading`, `ConfigurationRequest`).
+- Internal Observer notifications for telemetry updates.
+- In-memory appliance repository and telemetry history store.
+- HTTP/JSON endpoints for appliance registration, telemetry ingestion and appliance queries (see `docs/API.md`).
+
+User interface and appliance controller components have not been implemented yet. Persistence, configuration endpoints and command dispatch are not implemented.
 
 Do not assume the existence of modules, classes, services, interfaces or configurations that have not yet been created.
 

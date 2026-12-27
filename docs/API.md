@@ -10,6 +10,8 @@ In IntelliJ IDEA, run `Main` and pass the port as a program argument when a diff
 
 All endpoints use the base path `/api/appliances`. Request and response bodies use `application/json`.
 
+The central server also serves the static showcase dashboard at `/` (`/index.html`, `/styles.css` and `/app.js`). The dashboard reads the API described in this document.
+
 The current implementation stores appliances and telemetry in memory. Data is lost when the server stops.
 
 ## Error responses

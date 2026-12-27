@@ -14,17 +14,19 @@ Source: [`server.puml`](server.puml)
 
 ## Appliance Controllers
 
-The appliance controller module is not implemented yet. The generated diagram
-is a placeholder component diagram marked as planned.
+Class diagram generated from the implemented showcase simulator in
+`org.ull.esit.appliances`. The simulator publishes artificial telemetry through
+the central server's HTTP API.
 
-![Appliance Controllers module diagram](appliances.svg)
+![Appliance Controllers class diagram](appliances.svg)
 
 Source: [`appliances.puml`](appliances.puml)
 
 ## Clients (User Interface)
 
-The user interface module is not implemented yet. The generated diagram is a
-placeholder component diagram marked as planned.
+Component diagram for the static browser dashboard served from
+`src/main/resources/web` by the central server. The dashboard queries the
+central server's HTTP API.
 
 ![Clients module diagram](clients.svg)
 
@@ -40,9 +42,11 @@ Run the generator wrapper from the project root:
 
 The wrapper performs two steps:
 
-1. `scripts/generate_uml.py` scans `src/main/java` and writes the `.puml` files.
-   Implemented modules receive a class diagram. Modules without implementation
-   classes receive a component diagram clearly marked as planned.
+1. `scripts/generate_uml.py` scans `src/main/java` and the static web assets in
+   `src/main/resources/web`, then writes the `.puml` files. Java modules receive a
+   class diagram, the static browser client receives a component diagram, and
+   modules without implementation files receive a component diagram clearly
+   marked as planned.
 2. `mvn -Puml plantuml:generate` renders every `.puml` file to SVG using
    PlantUML.
 

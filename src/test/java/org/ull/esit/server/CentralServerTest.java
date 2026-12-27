@@ -25,6 +25,7 @@ class CentralServerTest {
 
     private CentralServer server;
     private HttpClient client;
+    private String serverUrl;
     private String baseUrl;
 
     @BeforeEach
@@ -32,12 +33,33 @@ class CentralServerTest {
         server = new CentralServer(0);
         server.start();
         client = HttpClient.newHttpClient();
-        baseUrl = "http://localhost:" + server.getPort() + "/api/appliances";
+        serverUrl = "http://localhost:" + server.getPort();
+        baseUrl = serverUrl + "/api/appliances";
     }
 
     @AfterEach
     void tearDown() {
         server.stop();
+    }
+
+    @Test
+    void servesDashboardAndStaticAssets() throws Exception {
+        HttpResponse<String> index = sendTo(serverUrl + "/", "GET", null);
+        assertEquals(200, index.statusCode());
+        assertTrue(contentType(index).startsWith("text/html"));
+        assertTrue(index.body().contains("IntelliStove"));
+
+        HttpResponse<String> script = sendTo(serverUrl + "/app.js", "GET", null);
+        assertEquals(200, script.statusCode());
+        assertTrue(contentType(script).startsWith("application/javascript"));
+        assertTrue(script.body().contains("/api/appliances"));
+
+        HttpResponse<String> missing = sendTo(serverUrl + "/missing", "GET", null);
+        assertEquals(404, missing.statusCode());
+
+        HttpResponse<String> postDashboard = sendTo(serverUrl + "/", "POST", null);
+        assertEquals(405, postDashboard.statusCode());
+        assertEquals("GET", postDashboard.headers().firstValue("Allow").orElse(""));
     }
 
     @Test
@@ -207,7 +229,11 @@ class CentralServerTest {
     }
 
     private HttpResponse<String> send(String method, String path, String body) throws Exception {
-        HttpRequest.Builder builder = HttpRequest.newBuilder(URI.create(baseUrl + path));
+        return sendTo(baseUrl + path, method, body);
+    }
+
+    private HttpResponse<String> sendTo(String url, String method, String body) throws Exception {
+        HttpRequest.Builder builder = HttpRequest.newBuilder(URI.create(url));
         if (body == null) {
             builder.method(method, HttpRequest.BodyPublishers.noBody());
         } else {

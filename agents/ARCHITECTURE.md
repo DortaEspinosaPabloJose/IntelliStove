@@ -170,8 +170,8 @@ The Builder pattern allows these objects to be constructed incrementally while v
 PlantUML diagrams document the structure of the three major modules:
 
 - Central server: class diagram generated from the implemented Java classes.
-- Appliance controllers: placeholder component diagram marked as planned until implementation classes exist.
-- Clients (User Interface): placeholder component diagram marked as planned until implementation classes exist.
+- Appliance controllers: class diagram generated from the implemented synthetic simulator classes in `org.ull.esit.appliances`. Real appliance hardware controllers are not implemented yet.
+- Clients (User Interface): component diagram for the static browser dashboard served from `src/main/resources/web`. Configuration controls and other client functionality are not implemented yet.
 
 The diagram sources and rendered SVGs are stored in `docs/uml/` and embedded in `docs/uml/README.md`. Run `./scripts/generate-uml.sh` after Java source changes that affect a module diagram. The `.puml` and `.svg` files are generated and must not be edited manually.
 
@@ -179,6 +179,6 @@ The diagram sources and rendered SVGs are stored in `docs/uml/` and embedded in 
 
 The implementation must be understandable from the source code and repository documentation without requiring additional context. Code documentation rules are defined in `AGENTS.md`.
 
-The next step before continuing application development is to bring the existing code documentation up to that standard. A root `README.md` will then be created on `main` as the project entry point and maintained alongside future changes.
+The root `README.md` is the project entry point and is maintained alongside future changes. Existing source code is documented with Javadoc and focused comments.
 
 The architecture is subject to change as the project develops and implementation requirements become clearer.

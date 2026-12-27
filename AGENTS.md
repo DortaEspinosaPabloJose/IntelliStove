@@ -81,6 +81,17 @@ Small implementation details that do not affect architecture, dependencies or es
 - Do not change Java or Maven versions without a clear reason.
 - Verify that the project builds successfully after making changes.
 
+### 3.5. Code Documentation
+
+Source code must be documented clearly enough that a human programmer or an AI agent can understand its purpose, behavior and design without needing additional context. Apply the same standard to Java sources and to build, tooling and scripting code.
+
+- Document every public and protected class, interface, record, enum, constructor and method with concise Javadoc describing its purpose, contract, parameters, return values, thrown exceptions and observable side effects.
+- Document non-obvious implementation details, invariants, concurrency assumptions and important design decisions with focused comments.
+- Explain why non-trivial decisions were made rather than merely restating what the code does.
+- Prefer self-explanatory names and small focused units; documentation complements clear code rather than replacing it.
+- Keep comments and Javadoc accurate whenever code changes, and remove documentation that becomes stale or misleading.
+- When modifying or reviewing existing code, improve its documentation sensibly so it meets this standard.
+
 ## 4. Testing
 
 - Write tests for new functionality whenever practical.
@@ -162,7 +173,8 @@ Do not create extensive plans for trivial changes.
 3. Keep changes focused on the requested functionality.
 4. Avoid unrelated modifications.
 5. Do not introduce unapproved dependencies or architectural changes.
-6. Report unexpected problems or requirements discovered during implementation.
+6. Document new and modified code in accordance with section 3.5.
+7. Report unexpected problems or requirements discovered during implementation.
 
 If implementation requires changing an approved decision, stop and request approval before proceeding.
 
@@ -170,7 +182,7 @@ If implementation requires changing an approved decision, stop and request appro
 
 1. Run the relevant Maven build.
 2. Execute the available tests.
-3. Review the modified files.
+3. Review the modified files and verify that affected code documentation is complete and accurate.
 4. Check for unintended changes.
 5. Report the results and any remaining issues.
 
@@ -204,6 +216,7 @@ Documentation must be kept up to date as the project evolves. Agents are respons
 
 - `AGENTS.md`: Development guidelines, workflow and instructions for AI agents.
 - `agents/ARCHITECTURE.md`: System architecture, architectural patterns and component responsibilities.
+- `README.md`: Root project entry point (to be created on `main` after the initial code documentation pass).
 - `docs/API.md`: HTTP/JSON contract implemented by the central server.
 - `docs/uml/README.md`: PlantUML diagrams for the major system modules and regeneration instructions.
 
@@ -214,7 +227,7 @@ Additional documentation should be placed in an appropriate directory according 
 When implementing a feature or making significant changes:
 
 1. Check whether existing documentation needs updating.
-2. Update the relevant Markdown files to reflect the changes.
+2. Update the relevant Markdown files and code documentation to reflect the changes.
 3. Create new documentation files when necessary.
 4. Ensure that documentation accurately describes the implemented functionality.
 5. Include documentation changes in the same feature branch as the corresponding implementation.
@@ -231,9 +244,18 @@ Documentation changes are subject to the same Git branching and human approval r
 - Implemented modules use class diagrams generated from `src/main/java`. Modules without implementation classes use component diagrams explicitly marked as planned.
 - Regenerate and commit the diagrams together with changes to Java sources that affect them.
 
+### 7.5. Root README
+
+- The repository root must contain a `README.md` on the `main` branch as the primary entry point for human programmers and agents.
+- The README will be created after the initial code documentation pass and must then be maintained as the project evolves.
+- Once created, it should cover the project purpose, current status, prerequisites, build, test and run instructions, high-level project structure and links to detailed documentation.
+- Update the README whenever setup, build, usage, project structure or status changes.
+
 ## 8. Project Status
 
 The project is in an early development stage.
+
+The next priority, before continuing application development, is to document the existing code to the standard in section 3.5. After that, a root `README.md` will be created on `main` and maintained as described in section 7.5.
 
 The central server foundation is implemented in a single Maven module:
 

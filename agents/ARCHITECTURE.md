@@ -175,4 +175,10 @@ PlantUML diagrams document the structure of the three major modules:
 
 The diagram sources and rendered SVGs are stored in `docs/uml/` and embedded in `docs/uml/README.md`. Run `./scripts/generate-uml.sh` after Java source changes that affect a module diagram. The `.puml` and `.svg` files are generated and must not be edited manually.
 
+## 9. Code Documentation and Project Entry Point
+
+The implementation must be understandable from the source code and repository documentation without requiring additional context. Code documentation rules are defined in `AGENTS.md`.
+
+The next step before continuing application development is to bring the existing code documentation up to that standard. A root `README.md` will then be created on `main` as the project entry point and maintained alongside future changes.
+
 The architecture is subject to change as the project develops and implementation requirements become clearer.

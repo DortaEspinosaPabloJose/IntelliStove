@@ -257,14 +257,16 @@ The project is in an early development stage.
 
 The next priority, before continuing application development, is to document the existing code to the standard in section 3.5. After that, a root `README.md` will be created on `main` and maintained as described in section 7.5.
 
-The central server foundation is implemented in a single Maven module:
+The central server foundation and showcase vertical slice are implemented in a single Maven module:
 
-- Immutable domain objects with builders (`Appliance`, `SensorReading`, `ConfigurationRequest`).
+- Immutable domain objects with builders (`Appliance`, `SensorReading`, `ConfigurationRequest`) plus capability, usage-session and automatic-task models.
 - Internal Observer notifications for telemetry updates.
-- In-memory appliance repository and telemetry history store.
-- HTTP/JSON endpoints for appliance registration, telemetry ingestion and appliance queries (see `docs/API.md`).
+- In-memory appliance, telemetry history, usage-session and task repositories.
+- Capability-aware HTTP/JSON endpoints for appliance registration, telemetry ingestion and queries, usage tracking and automatic task management (see `docs/API.md`).
+- A synthetic appliance simulator with fridge, oven, dishwasher and stove profiles that publishes telemetry, polls tasks and reports task status.
+- A static browser dashboard that shows live telemetry, trend charts, capability-gated tracking and task controls, and a dynamic task creation popup.
 
-User interface and appliance controller components have not been implemented yet. Their PlantUML diagrams in `docs/uml/` are placeholders explicitly marked as planned. Persistence, configuration endpoints and command dispatch are not implemented.
+Real appliance hardware controllers and general configuration controls are not implemented yet. Persistence is not implemented; all server data is kept in memory. The appliance controllers and client diagrams in `docs/uml/` describe the implemented showcase simulator and static dashboard.
 
 Do not assume the existence of modules, classes, services, interfaces or configurations that have not yet been created.
 

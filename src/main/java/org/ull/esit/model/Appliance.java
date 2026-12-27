@@ -9,9 +9,10 @@ import java.util.Set;
 /**
  * Immutable metadata describing an appliance registered with the central server.
  *
- * <p>The identifier, name and type are required. Manufacturer, model, network address
- * and sensors are optional. The sensor set preserves insertion order and is exposed as
- * an unmodifiable view. Equality and hash code are value-based across all fields.</p>
+ * <p>The identifier, name and type are required. Manufacturer, model, network address,
+ * sensors and capabilities are optional. Sensor and capability sets preserve insertion
+ * order and are exposed as unmodifiable views. Equality and hash code are value-based
+ * across all fields.</p>
  */
 public final class Appliance {
 
@@ -22,6 +23,7 @@ public final class Appliance {
     private final String model;
     private final String networkAddress;
     private final Set<String> sensors;
+    private final Set<ApplianceCapability> capabilities;
 
     private Appliance(Builder builder) {
         this.id = builder.id;
@@ -31,6 +33,7 @@ public final class Appliance {
         this.model = builder.model;
         this.networkAddress = builder.networkAddress;
         this.sensors = Collections.unmodifiableSet(new LinkedHashSet<>(builder.sensors));
+        this.capabilities = Collections.unmodifiableSet(new LinkedHashSet<>(builder.capabilities));
     }
 
     /**
@@ -97,6 +100,25 @@ public final class Appliance {
     }
 
     /**
+     * Returns the unmodifiable, insertion-ordered set of controller capabilities.
+     *
+     * @return the appliance's capabilities; never {@code null}
+     */
+    public Set<ApplianceCapability> capabilities() {
+        return capabilities;
+    }
+
+    /**
+     * Returns whether the appliance advertises the supplied capability.
+     *
+     * @param capability the capability to check
+     * @return {@code true} when the capability is present
+     */
+    public boolean hasCapability(ApplianceCapability capability) {
+        return capabilities.contains(capability);
+    }
+
+    /**
      * Compares this appliance with another object using all metadata fields.
      *
      * @param other the object to compare with
@@ -116,7 +138,8 @@ public final class Appliance {
                 && Objects.equals(manufacturer, appliance.manufacturer)
                 && Objects.equals(model, appliance.model)
                 && Objects.equals(networkAddress, appliance.networkAddress)
-                && sensors.equals(appliance.sensors);
+                && sensors.equals(appliance.sensors)
+                && capabilities.equals(appliance.capabilities);
     }
 
     /**
@@ -126,7 +149,8 @@ public final class Appliance {
      */
     @Override
     public int hashCode() {
-        return Objects.hash(id, name, type, manufacturer, model, networkAddress, sensors);
+        return Objects.hash(
+                id, name, type, manufacturer, model, networkAddress, sensors, capabilities);
     }
 
     /**
@@ -142,6 +166,7 @@ public final class Appliance {
         private String model;
         private String networkAddress;
         private final Set<String> sensors = new LinkedHashSet<>();
+        private final Set<ApplianceCapability> capabilities = new LinkedHashSet<>();
 
         /**
          * Sets the required appliance identifier.
@@ -235,6 +260,38 @@ public final class Appliance {
                 throw new IllegalArgumentException("sensors must not be null");
             }
             sensors.forEach(this::addSensor);
+            return this;
+        }
+
+        /**
+         * Adds one controller capability to the appliance.
+         *
+         * @param capability the capability to add; must not be {@code null}
+         * @return this builder
+         * @throws IllegalArgumentException if {@code capability} is {@code null}
+         */
+        public Builder addCapability(ApplianceCapability capability) {
+            if (capability == null) {
+                throw new IllegalArgumentException("capability is required");
+            }
+            capabilities.add(capability);
+            return this;
+        }
+
+        /**
+         * Adds all capabilities from the supplied collection.
+         *
+         * @param capabilities the capabilities to add; must not be {@code null} or contain
+         *                     {@code null}
+         * @return this builder
+         * @throws IllegalArgumentException if the collection is {@code null} or contains
+         *                                  {@code null}
+         */
+        public Builder capabilities(Collection<ApplianceCapability> capabilities) {
+            if (capabilities == null) {
+                throw new IllegalArgumentException("capabilities must not be null");
+            }
+            capabilities.forEach(this::addCapability);
             return this;
         }
 

@@ -24,6 +24,8 @@ class ApplianceTest {
                 .networkAddress("192.168.1.10")
                 .addSensor("temperature")
                 .sensors(List.of("power"))
+                .addCapability(ApplianceCapability.USAGE_TRACKING)
+                .capabilities(List.of(ApplianceCapability.SUPER_COOL))
                 .build();
 
         assertEquals("fridge-1", appliance.id());
@@ -35,6 +37,11 @@ class ApplianceTest {
         assertTrue(appliance.sensors().containsAll(List.of("temperature", "power")));
         assertEquals(2, appliance.sensors().size());
         assertThrows(UnsupportedOperationException.class, () -> appliance.sensors().add("door"));
+        assertTrue(appliance.hasCapability(ApplianceCapability.USAGE_TRACKING));
+        assertTrue(appliance.hasCapability(ApplianceCapability.SUPER_COOL));
+        assertEquals(2, appliance.capabilities().size());
+        assertThrows(UnsupportedOperationException.class,
+                () -> appliance.capabilities().add(ApplianceCapability.DEFROST));
     }
 
     @Test
@@ -69,5 +76,9 @@ class ApplianceTest {
                 .id("oven-1").name("Oven").type("oven").addSensor(" "));
         assertThrows(IllegalArgumentException.class, () -> new Appliance.Builder()
                 .id("oven-1").name("Oven").type("oven").sensors(null));
+        assertThrows(IllegalArgumentException.class, () -> new Appliance.Builder()
+                .id("oven-1").name("Oven").type("oven").addCapability(null));
+        assertThrows(IllegalArgumentException.class, () -> new Appliance.Builder()
+                .id("oven-1").name("Oven").type("oven").capabilities(null));
     }
 }

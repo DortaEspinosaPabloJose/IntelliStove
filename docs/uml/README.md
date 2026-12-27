@@ -16,7 +16,8 @@ Source: [`server.puml`](server.puml)
 
 Class diagram generated from the implemented showcase simulator in
 `org.ull.esit.appliances`. The simulator publishes artificial telemetry through
-the central server's HTTP API.
+the central server's HTTP API, polls automatic tasks and reports task status
+transitions.
 
 ![Appliance Controllers class diagram](appliances.svg)
 
@@ -26,7 +27,8 @@ Source: [`appliances.puml`](appliances.puml)
 
 Component diagram for the static browser dashboard served from
 `src/main/resources/web` by the central server. The dashboard queries the
-central server's HTTP API.
+central server's HTTP API, displays capability-gated tracking and task controls
+and provides a dynamic task creation popup.
 
 ![Clients module diagram](clients.svg)
 

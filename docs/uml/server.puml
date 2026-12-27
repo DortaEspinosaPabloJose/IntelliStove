@@ -24,6 +24,7 @@ package "org.ull.esit.model" {
     - model : String
     - networkAddress : String
     - sensors : Set<String>
+    - capabilities : Set<ApplianceCapability>
     - Appliance(builder : Builder)
     + id() : String
     + name() : String
@@ -32,6 +33,8 @@ package "org.ull.esit.model" {
     + model() : String
     + networkAddress() : String
     + sensors() : Set<String>
+    + capabilities() : Set<ApplianceCapability>
+    + hasCapability(capability : ApplianceCapability) : boolean
     + equals(other : Object) : boolean
     + hashCode() : int
   }
@@ -43,6 +46,7 @@ package "org.ull.esit.model" {
     - model : String
     - networkAddress : String
     - sensors : Set<String>
+    - capabilities : Set<ApplianceCapability>
     + id(id : String) : Builder
     + name(name : String) : Builder
     + type(type : String) : Builder
@@ -51,11 +55,41 @@ package "org.ull.esit.model" {
     + networkAddress(networkAddress : String) : Builder
     + addSensor(sensor : String) : Builder
     + sensors(sensors : Collection<String>) : Builder
+    + addCapability(capability : ApplianceCapability) : Builder
+    + capabilities(capabilities : Collection<ApplianceCapability>) : Builder
     + build() : Appliance
+  }
+  enum ApplianceCapability {
+    USAGE_TRACKING
+    START_AT_LEVEL
+    BAKE_AT_TEMPERATURE
+    START_PROGRAM
+    SUPER_COOL
+    KEEP_WARM
+    PREHEAT
+    DELAYED_START
+    AUTO_SHUTOFF
+    DEFROST
+    ECO_MODE
   }
   class ApplianceSnapshot <<record>> {
     - appliance : Appliance
     - latestReading : SensorReading
+  }
+  class ApplianceTask <<record>> {
+    - id : String
+    - applianceId : String
+    - type : TaskType
+    - parameters : TaskParameters
+    - status : TaskStatus
+    - createdAt : Instant
+    - startedAt : Instant
+    - completedAt : Instant
+    - errorMessage : String
+    + markRunning(at : Instant) : ApplianceTask
+    + markCompleted(at : Instant) : ApplianceTask
+    + markFailed(at : Instant, message : String) : ApplianceTask
+    + markCancelled(at : Instant) : ApplianceTask
   }
   class ConfigurationRequest {
     - applianceId : String
@@ -108,6 +142,57 @@ package "org.ull.esit.model" {
     + operatingState(operatingState : OperatingState) : Builder
     + build() : SensorReading
   }
+  class TaskParameters <<record>> {
+    - durationMinutes : Integer
+    - level : Integer
+    - targetTemperature : Double
+    - program : String
+    - delayMinutes : Integer
+  }
+  enum TaskStatus {
+    PENDING
+    RUNNING
+    COMPLETED
+    FAILED
+    CANCELLED
+  }
+  enum TaskType {
+    START_AT_LEVEL
+    BAKE_AT_TEMPERATURE
+    START_PROGRAM
+    SUPER_COOL
+    KEEP_WARM
+    PREHEAT
+    DELAYED_START
+    AUTO_SHUTOFF
+    DEFROST
+    ECO_MODE
+  }
+  class UsageSession <<record>> {
+    - id : String
+    - applianceId : String
+    - startedAt : Instant
+    - endedAt : Instant
+    + active() : boolean
+    + stop(at : Instant) : UsageSession
+  }
+  class UsageSessionSummary <<record>> {
+    - id : String
+    - applianceId : String
+    - startedAt : Instant
+    - endedAt : Instant
+    - active : boolean
+    - durationSeconds : long
+    - readingCount : int
+    - currentTemperature : Double
+    - minimumTemperature : Double
+    - maximumTemperature : Double
+    - averageTemperature : Double
+  }
+  class UsageTrackingState <<record>> {
+    - active : UsageSessionSummary
+    - completed : List<UsageSessionSummary>
+  }
   class Validation {
     - Validation()
     {static} ~ requireText(value : String, field : String) : String
@@ -148,6 +233,18 @@ package "org.ull.esit.repository" {
     + saveLatestReading(applianceId : String, reading : SensorReading) : void
     + findLatestReading(applianceId : String) : Optional<SensorReading>
   }
+  class InMemoryTaskRepository {
+    - tasks : Map<String, ApplianceTask>
+    + save(task : ApplianceTask) : void
+    + findById(taskId : String) : Optional<ApplianceTask>
+    + findByAppliance(applianceId : String) : List<ApplianceTask>
+  }
+  class InMemoryUsageSessionRepository {
+    - sessions : Map<String, UsageSession>
+    + save(session : UsageSession) : void
+    + findByAppliance(applianceId : String) : List<UsageSession>
+    + findActiveByAppliance(applianceId : String) : Optional<UsageSession>
+  }
 }
 
 package "org.ull.esit.server" {
@@ -162,7 +259,16 @@ package "org.ull.esit.server" {
     - model : String
     - networkAddress : String
     - sensors : List<String>
+    - capabilities : List<String>
     - latestReading : ReadingResponse
+  }
+  class "ApiModels.CreateTaskRequest" as ApiModels_CreateTaskRequest <<record>> {
+    - type : String
+    - durationMinutes : Integer
+    - level : Integer
+    - targetTemperature : Double
+    - program : String
+    - delayMinutes : Integer
   }
   class "ApiModels.ErrorResponse" as ApiModels_ErrorResponse <<record>> {
     - error : String
@@ -182,6 +288,29 @@ package "org.ull.esit.server" {
     - model : String
     - networkAddress : String
     - sensors : List<String>
+    - capabilities : List<String>
+  }
+  class "ApiModels.TaskParametersResponse" as ApiModels_TaskParametersResponse <<record>> {
+    - durationMinutes : Integer
+    - level : Integer
+    - targetTemperature : Double
+    - program : String
+    - delayMinutes : Integer
+  }
+  class "ApiModels.TaskResponse" as ApiModels_TaskResponse <<record>> {
+    - id : String
+    - applianceId : String
+    - type : String
+    - parameters : TaskParametersResponse
+    - status : String
+    - createdAt : String
+    - startedAt : String
+    - completedAt : String
+    - errorMessage : String
+  }
+  class "ApiModels.TaskStatusRequest" as ApiModels_TaskStatusRequest <<record>> {
+    - status : String
+    - errorMessage : String
   }
   class "ApiModels.TelemetryRequest" as ApiModels_TelemetryRequest <<record>> {
     - timestamp : String
@@ -189,23 +318,51 @@ package "org.ull.esit.server" {
     - powerUsage : Double
     - operatingState : String
   }
+  class "ApiModels.TrackingResponse" as ApiModels_TrackingResponse <<record>> {
+    - active : UsageSessionResponse
+    - completed : List<UsageSessionResponse>
+  }
+  class "ApiModels.UsageSessionResponse" as ApiModels_UsageSessionResponse <<record>> {
+    - id : String
+    - applianceId : String
+    - startedAt : String
+    - endedAt : String
+    - active : boolean
+    - durationSeconds : long
+    - readingCount : int
+    - currentTemperature : Double
+    - minimumTemperature : Double
+    - maximumTemperature : Double
+    - averageTemperature : Double
+  }
   class ApplianceHttpHandler {
     {static} - LOGGER : Logger
     {static} - BASE_PATH : String
     - service : ApplianceService
+    - taskService : TaskService
+    - trackingService : UsageTrackingService
     - mapper : ObjectMapper
-    + ApplianceHttpHandler(service : ApplianceService, mapper : ObjectMapper)
+    + ApplianceHttpHandler(service : ApplianceService, taskService : TaskService, trackingService : UsageTrackingService, mapper : ObjectMapper)
     + handle(exchange : HttpExchange) : void
     - route(exchange : HttpExchange) : void
+    - handleApplianceSubresource(exchange : HttpExchange, applianceId : String, subresource : String) : void
     - pathSegments(path : String) : List<String>
     - handleCollection(exchange : HttpExchange) : void
     - handleAppliance(exchange : HttpExchange, applianceId : String) : void
     - handleTelemetry(exchange : HttpExchange, applianceId : String) : void
+    - handleTracking(exchange : HttpExchange, applianceId : String) : void
+    - handleTrackingStop(exchange : HttpExchange, applianceId : String) : void
+    - handleTasks(exchange : HttpExchange, applianceId : String) : void
+    - handleTask(exchange : HttpExchange, applianceId : String, taskId : String) : void
+    - handleTaskCancel(exchange : HttpExchange, applianceId : String, taskId : String) : void
     - registerAppliance(exchange : HttpExchange) : void
     - readBody(exchange : HttpExchange, bodyType : Class<T>) : T
     - parseTimestamp(timestamp : String) : Instant
     - parseOperatingState(operatingState : String) : OperatingState
     - toResponse(snapshot : ApplianceSnapshot) : ApplianceResponse
+    - toTaskResponse(task : ApplianceTask) : TaskResponse
+    - toTrackingResponse(state : UsageTrackingState) : TrackingResponse
+    - toUsageSessionResponse(summary : UsageSessionSummary) : UsageSessionResponse
     - toReadingResponse(reading : SensorReading) : ReadingResponse
     - sendError(exchange : HttpExchange, status : int, message : String) : void
     - sendError(exchange : HttpExchange, status : int, message : String, allowedMethods : String) : void
@@ -250,48 +407,128 @@ package "org.ull.esit.service" {
     + listTelemetry(applianceId : String) : List<SensorReading>
     - toSnapshot(appliance : Appliance) : ApplianceSnapshot
   }
+  class InvalidTaskTransitionException {
+    + InvalidTaskTransitionException(current : TaskStatus, target : TaskStatus)
+  }
+  class TaskNotFoundException {
+    + TaskNotFoundException(applianceId : String, taskId : String)
+  }
+  class TaskService {
+    - applianceRepository : InMemoryApplianceRepository
+    - taskRepository : InMemoryTaskRepository
+    - clock : Clock
+    + TaskService(applianceRepository : InMemoryApplianceRepository, taskRepository : InMemoryTaskRepository, clock : Clock)
+    + createTask(applianceId : String, type : TaskType, parameters : TaskParameters) : ApplianceTask
+    + listTasks(applianceId : String) : List<ApplianceTask>
+    + transitionTask(applianceId : String, taskId : String, target : TaskStatus, errorMessage : String) : ApplianceTask
+    + cancelTask(applianceId : String, taskId : String) : ApplianceTask
+    - requireAppliance(applianceId : String) : Appliance
+    - requireTask(applianceId : String, taskId : String) : ApplianceTask
+  }
+  class TrackingConflictException {
+    + TrackingConflictException(message : String)
+  }
+  class UnsupportedCapabilityException {
+    + UnsupportedCapabilityException(applianceId : String, capability : ApplianceCapability)
+  }
+  class UsageTrackingService {
+    - applianceRepository : InMemoryApplianceRepository
+    - telemetryStore : InMemoryTelemetryStore
+    - sessionRepository : InMemoryUsageSessionRepository
+    - clock : Clock
+    + UsageTrackingService(applianceRepository : InMemoryApplianceRepository, telemetryStore : InMemoryTelemetryStore, sessionRepository : InMemoryUsageSessionRepository, clock : Clock)
+    + startTracking(applianceId : String) : UsageSessionSummary
+    + stopTracking(applianceId : String) : UsageSessionSummary
+    + getTracking(applianceId : String) : UsageTrackingState
+    - requireAppliance(applianceId : String) : Appliance
+    - requireTrackingCapableAppliance(applianceId : String) : void
+    - summarize(session : UsageSession, referenceInstant : Instant) : UsageSessionSummary
+  }
 }
 
 InMemoryTelemetryStore ..|> ApplianceObserver
 ApiModels +-- ApiModels_ApplianceResponse : nested
+ApiModels +-- ApiModels_CreateTaskRequest : nested
 ApiModels +-- ApiModels_ErrorResponse : nested
 ApiModels +-- ApiModels_ReadingResponse : nested
 ApiModels +-- ApiModels_RegisterApplianceRequest : nested
+ApiModels +-- ApiModels_TaskParametersResponse : nested
+ApiModels +-- ApiModels_TaskResponse : nested
+ApiModels +-- ApiModels_TaskStatusRequest : nested
 ApiModels +-- ApiModels_TelemetryRequest : nested
+ApiModels +-- ApiModels_TrackingResponse : nested
+ApiModels +-- ApiModels_UsageSessionResponse : nested
 Appliance +-- Appliance_Builder : nested
 ConfigurationRequest +-- ConfigurationRequest_Builder : nested
 SensorReading +-- SensorReading_Builder : nested
 StaticResourceHandler +-- StaticResourceHandler_Resource : nested
 ApiModels_ApplianceResponse --> ApiModels_ReadingResponse : latestReading
+ApiModels_TaskResponse --> ApiModels_TaskParametersResponse : parameters
+ApiModels_TrackingResponse --> ApiModels_UsageSessionResponse : active
+ApiModels_TrackingResponse --> ApiModels_UsageSessionResponse : completed
+Appliance --> ApplianceCapability : capabilities
 ApplianceEvent --> Appliance : appliance
 ApplianceEvent --> SensorReading : reading
 ApplianceEventPublisher --> ApplianceObserver : observers
 ApplianceHttpHandler --> ApplianceService : service
+ApplianceHttpHandler --> TaskService : taskService
+ApplianceHttpHandler --> UsageTrackingService : trackingService
 ApplianceService --> ApplianceEventPublisher : publisher
 ApplianceService --> InMemoryApplianceRepository : repository
 ApplianceService --> InMemoryTelemetryStore : telemetryStore
 ApplianceSnapshot --> Appliance : appliance
 ApplianceSnapshot --> SensorReading : latestReading
+ApplianceTask --> TaskParameters : parameters
+ApplianceTask --> TaskStatus : status
+ApplianceTask --> TaskType : type
+Appliance_Builder --> ApplianceCapability : capabilities
 InMemoryApplianceRepository --> Appliance : appliances
 InMemoryApplianceRepository --> SensorReading : latestReadings
+InMemoryTaskRepository --> ApplianceTask : tasks
 InMemoryTelemetryStore --> SensorReading : readingsByAppliance
+InMemoryUsageSessionRepository --> UsageSession : sessions
 SensorReading --> OperatingState : operatingState
 SensorReading_Builder --> OperatingState : operatingState
 StaticResourceHandler --> StaticResourceHandler_Resource : RESOURCES
+TaskService --> InMemoryApplianceRepository : applianceRepository
+TaskService --> InMemoryTaskRepository : taskRepository
+TaskType --> ApplianceCapability : capability
+UsageTrackingService --> InMemoryApplianceRepository : applianceRepository
+UsageTrackingService --> InMemoryTelemetryStore : telemetryStore
+UsageTrackingService --> InMemoryUsageSessionRepository : sessionRepository
+UsageTrackingState --> UsageSessionSummary : active
+UsageTrackingState --> UsageSessionSummary : completed
 Appliance ..> Appliance_Builder
 ApplianceEventPublisher ..> ApplianceEvent
 ApplianceHttpHandler ..> ApiModels_ApplianceResponse
+ApplianceHttpHandler ..> ApiModels_CreateTaskRequest
 ApplianceHttpHandler ..> ApiModels_ErrorResponse
 ApplianceHttpHandler ..> ApiModels_ReadingResponse
 ApplianceHttpHandler ..> ApiModels_RegisterApplianceRequest
+ApplianceHttpHandler ..> ApiModels_TaskParametersResponse
+ApplianceHttpHandler ..> ApiModels_TaskResponse
+ApplianceHttpHandler ..> ApiModels_TaskStatusRequest
 ApplianceHttpHandler ..> ApiModels_TelemetryRequest
+ApplianceHttpHandler ..> ApiModels_TrackingResponse
+ApplianceHttpHandler ..> ApiModels_UsageSessionResponse
 ApplianceHttpHandler ..> Appliance
 ApplianceHttpHandler ..> ApplianceAlreadyExistsException
+ApplianceHttpHandler ..> ApplianceCapability
 ApplianceHttpHandler ..> ApplianceNotFoundException
 ApplianceHttpHandler ..> ApplianceSnapshot
+ApplianceHttpHandler ..> ApplianceTask
 ApplianceHttpHandler ..> Appliance_Builder
+ApplianceHttpHandler ..> InvalidTaskTransitionException
 ApplianceHttpHandler ..> OperatingState
 ApplianceHttpHandler ..> SensorReading
+ApplianceHttpHandler ..> TaskNotFoundException
+ApplianceHttpHandler ..> TaskParameters
+ApplianceHttpHandler ..> TaskStatus
+ApplianceHttpHandler ..> TaskType
+ApplianceHttpHandler ..> TrackingConflictException
+ApplianceHttpHandler ..> UnsupportedCapabilityException
+ApplianceHttpHandler ..> UsageSessionSummary
+ApplianceHttpHandler ..> UsageTrackingState
 ApplianceObserver ..> ApplianceEvent
 ApplianceService ..> Appliance
 ApplianceService ..> ApplianceAlreadyExistsException
@@ -299,21 +536,48 @@ ApplianceService ..> ApplianceEvent
 ApplianceService ..> ApplianceNotFoundException
 ApplianceService ..> ApplianceSnapshot
 ApplianceService ..> SensorReading
+ApplianceTask ..> Validation
 Appliance_Builder ..> Appliance
 Appliance_Builder ..> Validation
 CentralServer ..> ApplianceEventPublisher
 CentralServer ..> ApplianceHttpHandler
 CentralServer ..> ApplianceService
 CentralServer ..> InMemoryApplianceRepository
+CentralServer ..> InMemoryTaskRepository
 CentralServer ..> InMemoryTelemetryStore
+CentralServer ..> InMemoryUsageSessionRepository
 CentralServer ..> StaticResourceHandler
+CentralServer ..> TaskService
+CentralServer ..> UsageTrackingService
 ConfigurationRequest ..> ConfigurationRequest_Builder
 ConfigurationRequest_Builder ..> ConfigurationRequest
 ConfigurationRequest_Builder ..> Validation
 InMemoryTelemetryStore ..> ApplianceEvent
+InvalidTaskTransitionException ..> TaskStatus
 Main ..> CentralServer
 SensorReading ..> SensorReading_Builder
 SensorReading_Builder ..> SensorReading
 SensorReading_Builder ..> Validation
+TaskService ..> Appliance
+TaskService ..> ApplianceNotFoundException
+TaskService ..> ApplianceTask
+TaskService ..> InvalidTaskTransitionException
+TaskService ..> TaskNotFoundException
+TaskService ..> TaskParameters
+TaskService ..> TaskStatus
+TaskService ..> TaskType
+TaskService ..> UnsupportedCapabilityException
+TaskType ..> TaskParameters
+UnsupportedCapabilityException ..> ApplianceCapability
+UsageSession ..> Validation
+UsageTrackingService ..> Appliance
+UsageTrackingService ..> ApplianceCapability
+UsageTrackingService ..> ApplianceNotFoundException
+UsageTrackingService ..> SensorReading
+UsageTrackingService ..> TrackingConflictException
+UsageTrackingService ..> UnsupportedCapabilityException
+UsageTrackingService ..> UsageSession
+UsageTrackingService ..> UsageSessionSummary
+UsageTrackingService ..> UsageTrackingState
 
 @enduml

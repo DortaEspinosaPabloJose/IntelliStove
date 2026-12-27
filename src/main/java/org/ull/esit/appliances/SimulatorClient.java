@@ -1,6 +1,10 @@
 package org.ull.esit.appliances;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.ull.esit.model.TaskParameters;
+import org.ull.esit.model.TaskStatus;
+import org.ull.esit.model.TaskType;
 
 import java.io.IOException;
 import java.net.URI;
@@ -8,6 +12,10 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -58,7 +66,8 @@ final class SimulatorClient {
                 "manufacturer", appliance.manufacturer(),
                 "model", appliance.model(),
                 "networkAddress", appliance.networkAddress(),
-                "sensors", appliance.sensors()));
+                "sensors", appliance.sensors(),
+                "capabilities", appliance.capabilities().stream().map(Enum::name).toList()));
         HttpRequest request = HttpRequest.newBuilder(URI.create(baseUrl + "/api/appliances"))
                 .timeout(REQUEST_TIMEOUT)
                 .header("Content-Type", "application/json")
@@ -99,6 +108,99 @@ final class SimulatorClient {
             throw new IOException("Failed to send telemetry for " + reading.applianceId()
                     + ": HTTP " + response.statusCode() + " " + response.body());
         }
+    }
+
+    /**
+     * Fetches all tasks known to the server for one simulated appliance.
+     *
+     * @param applianceId the appliance identifier
+     * @return the tasks ordered as returned by the server
+     * @throws IOException          if the request fails or the response cannot be parsed
+     * @throws InterruptedException if the HTTP request is interrupted
+     */
+    List<SimulatedTask> fetchTasks(String applianceId) throws IOException, InterruptedException {
+        URI uri = URI.create(baseUrl + "/api/appliances/" + applianceId + "/tasks");
+        HttpRequest request = HttpRequest.newBuilder(uri)
+                .timeout(REQUEST_TIMEOUT)
+                .GET()
+                .build();
+        HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
+        if (response.statusCode() != 200) {
+            throw new IOException("Failed to list tasks for " + applianceId
+                    + ": HTTP " + response.statusCode() + " " + response.body());
+        }
+        JsonNode root = mapper.readTree(response.body());
+        if (!root.isArray()) {
+            throw new IOException("Task list response for " + applianceId + " was not an array");
+        }
+        List<SimulatedTask> tasks = new ArrayList<>();
+        for (JsonNode node : root) {
+            JsonNode parametersNode = node.get("parameters");
+            TaskParameters parameters = parametersNode == null || parametersNode.isNull()
+                    ? new TaskParameters(null, null, null, null, null)
+                    : new TaskParameters(
+                            nullableInt(parametersNode, "durationMinutes"),
+                            nullableInt(parametersNode, "level"),
+                            nullableDouble(parametersNode, "targetTemperature"),
+                            nullableText(parametersNode, "program"),
+                            nullableInt(parametersNode, "delayMinutes"));
+            String startedAtText = nullableText(node, "startedAt");
+            tasks.add(new SimulatedTask(
+                    node.get("id").asText(),
+                    TaskType.parse(node.get("type").asText()),
+                    parameters,
+                    TaskStatus.parse(node.get("status").asText()),
+                    startedAtText == null ? null : Instant.parse(startedAtText)));
+        }
+        return tasks;
+    }
+
+    /**
+     * Reports a controller-driven status transition for one task.
+     *
+     * @param applianceId  the appliance identifier owning the task
+     * @param taskId       the task identifier
+     * @param status       the target status
+     * @param errorMessage optional failure reason when transitioning to {@code FAILED}
+     * @throws IOException          if the request fails or is rejected by the server
+     * @throws InterruptedException if the HTTP request is interrupted
+     */
+    void updateTaskStatus(
+            String applianceId, String taskId, TaskStatus status, String errorMessage)
+            throws IOException, InterruptedException {
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("status", status.name());
+        if (errorMessage != null) {
+            payload.put("errorMessage", errorMessage);
+        }
+        URI uri = URI.create(
+                baseUrl + "/api/appliances/" + applianceId + "/tasks/" + taskId);
+        HttpRequest request = HttpRequest.newBuilder(uri)
+                .timeout(REQUEST_TIMEOUT)
+                .header("Content-Type", "application/json")
+                .method("PATCH", HttpRequest.BodyPublishers.ofString(
+                        mapper.writeValueAsString(payload)))
+                .build();
+        HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
+        if (response.statusCode() != 200) {
+            throw new IOException("Failed to update task " + taskId + " for " + applianceId
+                    + ": HTTP " + response.statusCode() + " " + response.body());
+        }
+    }
+
+    private static Integer nullableInt(JsonNode node, String field) {
+        JsonNode value = node.get(field);
+        return value == null || value.isNull() ? null : value.asInt();
+    }
+
+    private static Double nullableDouble(JsonNode node, String field) {
+        JsonNode value = node.get(field);
+        return value == null || value.isNull() ? null : value.asDouble();
+    }
+
+    private static String nullableText(JsonNode node, String field) {
+        JsonNode value = node.get(field);
+        return value == null || value.isNull() ? null : value.asText();
     }
 
     private static String stripTrailingSlashes(String value) {

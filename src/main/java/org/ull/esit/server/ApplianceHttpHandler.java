@@ -35,6 +35,8 @@ import java.util.Locale;
  *   <li>{@code GET /api/appliances}: list all appliances with their latest readings.</li>
  *   <li>{@code POST /api/appliances}: register a new appliance.</li>
  *   <li>{@code GET /api/appliances/{id}}: fetch one appliance.</li>
+ *   <li>{@code GET /api/appliances/{id}/telemetry}: list a registered appliance's
+ *   telemetry history.</li>
  *   <li>{@code POST /api/appliances/{id}/telemetry}: ingest one telemetry reading.</li>
  * </ul>
  *
@@ -161,24 +163,31 @@ public final class ApplianceHttpHandler implements HttpHandler {
     }
 
     /**
-     * Handles {@code POST} requests that ingest telemetry for one appliance.
+     * Handles {@code GET} requests for telemetry history and {@code POST} requests that
+     * ingest telemetry for one appliance.
      */
     private void handleTelemetry(HttpExchange exchange, String applianceId) throws IOException {
-        if (!"POST".equals(exchange.getRequestMethod())) {
-            sendError(exchange, 405, "Method not allowed", "POST");
-            return;
+        String method = exchange.getRequestMethod();
+        if ("GET".equals(method)) {
+            List<ReadingResponse> readings = service.listTelemetry(applianceId).stream()
+                    .map(this::toReadingResponse)
+                    .toList();
+            sendJson(exchange, 200, readings);
+        } else if ("POST".equals(method)) {
+            TelemetryRequest request = readBody(exchange, TelemetryRequest.class);
+            Instant timestamp = parseTimestamp(request.timestamp());
+            SensorReading reading = new SensorReading.Builder()
+                    .applianceId(applianceId)
+                    .timestamp(timestamp)
+                    .temperature(request.temperature())
+                    .powerUsage(request.powerUsage())
+                    .operatingState(parseOperatingState(request.operatingState()))
+                    .build();
+            service.ingestReading(applianceId, reading);
+            sendJson(exchange, 201, toReadingResponse(reading));
+        } else {
+            sendError(exchange, 405, "Method not allowed", "GET, POST");
         }
-        TelemetryRequest request = readBody(exchange, TelemetryRequest.class);
-        Instant timestamp = parseTimestamp(request.timestamp());
-        SensorReading reading = new SensorReading.Builder()
-                .applianceId(applianceId)
-                .timestamp(timestamp)
-                .temperature(request.temperature())
-                .powerUsage(request.powerUsage())
-                .operatingState(parseOperatingState(request.operatingState()))
-                .build();
-        service.ingestReading(applianceId, reading);
-        sendJson(exchange, 201, toReadingResponse(reading));
     }
 
     /**

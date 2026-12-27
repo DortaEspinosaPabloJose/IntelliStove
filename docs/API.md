@@ -10,6 +10,8 @@ In IntelliJ IDEA, run `Main` and pass the port as a program argument when a diff
 
 All endpoints use the base path `/api/appliances`. Request and response bodies use `application/json`.
 
+The central server also serves the static showcase dashboard at `/` (`/index.html`, `/styles.css` and `/app.js`). The dashboard reads the API described in this document.
+
 The current implementation stores appliances and telemetry in memory. Data is lost when the server stops.
 
 ## Error responses
@@ -101,6 +103,26 @@ Response: `201 Created`
 ```
 
 The reading becomes the appliance's latest reading and is published to registered internal observers.
+
+## Get telemetry history
+
+`GET /api/appliances/{id}/telemetry`
+
+Returns the telemetry readings stored for a registered appliance in chronological ingestion order, oldest first:
+
+```json
+[
+  {
+    "applianceId": "fridge-1",
+    "timestamp": "2026-01-01T10:15:30Z",
+    "temperature": 4.5,
+    "powerUsage": 120.0,
+    "operatingState": "ON"
+  }
+]
+```
+
+Response: `200 OK` with a JSON array of readings. When no telemetry has been received for the appliance, the response is an empty array. Returns `404 Not Found` for an unknown appliance.
 
 ## List appliances
 

@@ -19,8 +19,8 @@ import java.util.concurrent.ExecutorService;
  *
  * <p>The server wires together the in-memory repository, telemetry store, event
  * publisher and appliance service, then serves the {@code /api/appliances} API using the
- * JDK HTTP server and a virtual-thread-per-request executor. JSON responses omit
- * {@code null} properties.</p>
+ * JDK HTTP server and a virtual-thread-per-request executor. It also serves the static
+ * browser dashboard at {@code /}. JSON responses omit {@code null} properties.</p>
  */
 public final class CentralServer implements AutoCloseable {
 
@@ -40,8 +40,9 @@ public final class CentralServer implements AutoCloseable {
     public CentralServer(int port) throws IOException {
         InMemoryApplianceRepository repository = new InMemoryApplianceRepository();
         ApplianceEventPublisher publisher = new ApplianceEventPublisher();
-        publisher.register(new InMemoryTelemetryStore());
-        ApplianceService service = new ApplianceService(repository, publisher);
+        InMemoryTelemetryStore telemetryStore = new InMemoryTelemetryStore();
+        publisher.register(telemetryStore);
+        ApplianceService service = new ApplianceService(repository, publisher, telemetryStore);
 
         ObjectMapper mapper = JsonMapper.builder()
                 .defaultPropertyInclusion(JsonInclude.Value.construct(
@@ -50,6 +51,7 @@ public final class CentralServer implements AutoCloseable {
                 .build();
         this.server = HttpServer.create(new InetSocketAddress(port), 0);
         this.server.createContext("/api/appliances", new ApplianceHttpHandler(service, mapper));
+        this.server.createContext("/", new StaticResourceHandler());
         this.executor = Executors.newVirtualThreadPerTaskExecutor();
         this.server.setExecutor(executor);
     }

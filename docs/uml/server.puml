@@ -220,6 +220,15 @@ package "org.ull.esit.server" {
     + stop() : void
     + close() : void
   }
+  class StaticResourceHandler {
+    {static} - RESOURCES : Map<String, Resource>
+    + handle(exchange : HttpExchange) : void
+    - sendText(exchange : HttpExchange, status : int, message : String, allowedMethods : String) : void
+  }
+  class "StaticResourceHandler.Resource" as StaticResourceHandler_Resource <<record>> {
+    - classpathPath : String
+    - contentType : String
+  }
 }
 
 package "org.ull.esit.service" {
@@ -232,11 +241,13 @@ package "org.ull.esit.service" {
   class ApplianceService {
     - repository : InMemoryApplianceRepository
     - publisher : ApplianceEventPublisher
-    + ApplianceService(repository : InMemoryApplianceRepository, publisher : ApplianceEventPublisher)
+    - telemetryStore : InMemoryTelemetryStore
+    + ApplianceService(repository : InMemoryApplianceRepository, publisher : ApplianceEventPublisher, telemetryStore : InMemoryTelemetryStore)
     + registerAppliance(appliance : Appliance) : Appliance
     + ingestReading(applianceId : String, reading : SensorReading) : void
     + listAppliances() : List<ApplianceSnapshot>
     + getAppliance(applianceId : String) : Optional<ApplianceSnapshot>
+    + listTelemetry(applianceId : String) : List<SensorReading>
     - toSnapshot(appliance : Appliance) : ApplianceSnapshot
   }
 }
@@ -250,6 +261,7 @@ ApiModels +-- ApiModels_TelemetryRequest : nested
 Appliance +-- Appliance_Builder : nested
 ConfigurationRequest +-- ConfigurationRequest_Builder : nested
 SensorReading +-- SensorReading_Builder : nested
+StaticResourceHandler +-- StaticResourceHandler_Resource : nested
 ApiModels_ApplianceResponse --> ApiModels_ReadingResponse : latestReading
 ApplianceEvent --> Appliance : appliance
 ApplianceEvent --> SensorReading : reading
@@ -257,6 +269,7 @@ ApplianceEventPublisher --> ApplianceObserver : observers
 ApplianceHttpHandler --> ApplianceService : service
 ApplianceService --> ApplianceEventPublisher : publisher
 ApplianceService --> InMemoryApplianceRepository : repository
+ApplianceService --> InMemoryTelemetryStore : telemetryStore
 ApplianceSnapshot --> Appliance : appliance
 ApplianceSnapshot --> SensorReading : latestReading
 InMemoryApplianceRepository --> Appliance : appliances
@@ -264,6 +277,7 @@ InMemoryApplianceRepository --> SensorReading : latestReadings
 InMemoryTelemetryStore --> SensorReading : readingsByAppliance
 SensorReading --> OperatingState : operatingState
 SensorReading_Builder --> OperatingState : operatingState
+StaticResourceHandler --> StaticResourceHandler_Resource : RESOURCES
 Appliance ..> Appliance_Builder
 ApplianceEventPublisher ..> ApplianceEvent
 ApplianceHttpHandler ..> ApiModels_ApplianceResponse
@@ -292,6 +306,7 @@ CentralServer ..> ApplianceHttpHandler
 CentralServer ..> ApplianceService
 CentralServer ..> InMemoryApplianceRepository
 CentralServer ..> InMemoryTelemetryStore
+CentralServer ..> StaticResourceHandler
 ConfigurationRequest ..> ConfigurationRequest_Builder
 ConfigurationRequest_Builder ..> ConfigurationRequest
 ConfigurationRequest_Builder ..> Validation

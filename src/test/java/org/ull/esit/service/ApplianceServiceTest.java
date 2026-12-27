@@ -7,6 +7,7 @@ import org.ull.esit.model.ApplianceSnapshot;
 import org.ull.esit.model.SensorReading;
 import org.ull.esit.observer.ApplianceEvent;
 import org.ull.esit.observer.ApplianceEventPublisher;
+import org.ull.esit.observer.InMemoryTelemetryStore;
 import org.ull.esit.repository.InMemoryApplianceRepository;
 
 import java.time.Instant;
@@ -32,7 +33,9 @@ class ApplianceServiceTest {
         ApplianceEventPublisher publisher = new ApplianceEventPublisher();
         events = new ArrayList<>();
         publisher.register(events::add);
-        service = new ApplianceService(new InMemoryApplianceRepository(), publisher);
+        InMemoryTelemetryStore telemetryStore = new InMemoryTelemetryStore();
+        publisher.register(telemetryStore);
+        service = new ApplianceService(new InMemoryApplianceRepository(), publisher, telemetryStore);
     }
 
     @Test
@@ -95,6 +98,23 @@ class ApplianceServiceTest {
     @Test
     void getUnknownApplianceReturnsEmpty() {
         assertTrue(service.getAppliance("unknown").isEmpty());
+    }
+
+    @Test
+    void returnsTelemetryHistoryInIngestionOrder() {
+        service.registerAppliance(appliance("fridge-1"));
+        SensorReading first = reading("fridge-1", Instant.parse("2026-01-01T10:00:00Z"), 4.5);
+        SensorReading second = reading("fridge-1", Instant.parse("2026-01-01T10:05:00Z"), 4.0);
+
+        service.ingestReading("fridge-1", first);
+        service.ingestReading("fridge-1", second);
+
+        assertEquals(List.of(first, second), service.listTelemetry("fridge-1"));
+    }
+
+    @Test
+    void rejectsTelemetryHistoryForUnknownAppliance() {
+        assertThrows(ApplianceNotFoundException.class, () -> service.listTelemetry("unknown"));
     }
 
     private static Appliance appliance(String id) {

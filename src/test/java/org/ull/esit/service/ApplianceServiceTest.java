@@ -18,6 +18,10 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+/**
+ * Verifies registration, telemetry ingestion, snapshots and observer notifications in
+ * {@link ApplianceService}.
+ */
 class ApplianceServiceTest {
 
     private ApplianceService service;

@@ -27,6 +27,22 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
 
+/**
+ * HTTP handler implementing the {@code /api/appliances} JSON API.
+ *
+ * <p>Supported routes are:</p>
+ * <ul>
+ *   <li>{@code GET /api/appliances}: list all appliances with their latest readings.</li>
+ *   <li>{@code POST /api/appliances}: register a new appliance.</li>
+ *   <li>{@code GET /api/appliances/{id}}: fetch one appliance.</li>
+ *   <li>{@code POST /api/appliances/{id}/telemetry}: ingest one telemetry reading.</li>
+ * </ul>
+ *
+ * <p>Invalid input is translated into a {@code 400} response, unknown appliances or
+ * routes into {@code 404}, duplicate registrations into {@code 409}, unsupported methods
+ * into {@code 405}, and unexpected failures into {@code 500}. The exchange is always
+ * closed after handling.</p>
+ */
 public final class ApplianceHttpHandler implements HttpHandler {
 
     private static final Logger LOGGER = System.getLogger(ApplianceHttpHandler.class.getName());
@@ -35,6 +51,15 @@ public final class ApplianceHttpHandler implements HttpHandler {
     private final ApplianceService service;
     private final ObjectMapper mapper;
 
+    /**
+     * Creates a handler backed by the supplied service and JSON mapper.
+     *
+     * @param service the appliance service used to process requests; must not be
+     *                {@code null}
+     * @param mapper  the mapper used to deserialize requests and serialize responses; must
+     *                not be {@code null}
+     * @throws IllegalArgumentException if {@code service} or {@code mapper} is {@code null}
+     */
     public ApplianceHttpHandler(ApplianceService service, ObjectMapper mapper) {
         if (service == null) {
             throw new IllegalArgumentException("service is required");
@@ -46,6 +71,13 @@ public final class ApplianceHttpHandler implements HttpHandler {
         this.mapper = mapper;
     }
 
+    /**
+     * Routes and handles one HTTP exchange, mapping exceptions to JSON error responses
+     * and closing the exchange when finished.
+     *
+     * @param exchange the HTTP exchange to handle
+     * @throws IOException if writing the response fails
+     */
     @Override
     public void handle(HttpExchange exchange) throws IOException {
         try {
@@ -66,6 +98,10 @@ public final class ApplianceHttpHandler implements HttpHandler {
         }
     }
 
+    /**
+     * Dispatches a request to the collection, appliance or telemetry handler based on its
+     * path.
+     */
     private void route(HttpExchange exchange) throws IOException {
         String path = exchange.getRequestURI().getPath();
         if (!path.equals(BASE_PATH) && !path.startsWith(BASE_PATH + "/")) {
@@ -84,6 +120,9 @@ public final class ApplianceHttpHandler implements HttpHandler {
         }
     }
 
+    /**
+     * Extracts the non-empty path segments following the API base path.
+     */
     private List<String> pathSegments(String path) {
         String remainder = path.substring(BASE_PATH.length());
         return Arrays.stream(remainder.split("/"))
@@ -91,6 +130,9 @@ public final class ApplianceHttpHandler implements HttpHandler {
                 .toList();
     }
 
+    /**
+     * Handles {@code GET} and {@code POST} requests on the appliance collection.
+     */
     private void handleCollection(HttpExchange exchange) throws IOException {
         String method = exchange.getRequestMethod();
         if ("GET".equals(method)) {
@@ -105,6 +147,9 @@ public final class ApplianceHttpHandler implements HttpHandler {
         }
     }
 
+    /**
+     * Handles {@code GET} requests for one appliance.
+     */
     private void handleAppliance(HttpExchange exchange, String applianceId) throws IOException {
         if (!"GET".equals(exchange.getRequestMethod())) {
             sendError(exchange, 405, "Method not allowed", "GET");
@@ -115,6 +160,9 @@ public final class ApplianceHttpHandler implements HttpHandler {
         sendJson(exchange, 200, toResponse(snapshot));
     }
 
+    /**
+     * Handles {@code POST} requests that ingest telemetry for one appliance.
+     */
     private void handleTelemetry(HttpExchange exchange, String applianceId) throws IOException {
         if (!"POST".equals(exchange.getRequestMethod())) {
             sendError(exchange, 405, "Method not allowed", "POST");
@@ -133,6 +181,9 @@ public final class ApplianceHttpHandler implements HttpHandler {
         sendJson(exchange, 201, toReadingResponse(reading));
     }
 
+    /**
+     * Handles {@code POST} requests that register a new appliance.
+     */
     private void registerAppliance(HttpExchange exchange) throws IOException {
         RegisterApplianceRequest request = readBody(exchange, RegisterApplianceRequest.class);
         Appliance.Builder builder = new Appliance.Builder()
@@ -150,6 +201,9 @@ public final class ApplianceHttpHandler implements HttpHandler {
         sendJson(exchange, 201, toResponse(new ApplianceSnapshot(appliance, null)));
     }
 
+    /**
+     * Deserializes a non-empty JSON request body.
+     */
     private <T> T readBody(HttpExchange exchange, Class<T> bodyType) throws IOException {
         T body = mapper.readValue(exchange.getRequestBody(), bodyType);
         if (body == null) {
@@ -158,6 +212,9 @@ public final class ApplianceHttpHandler implements HttpHandler {
         return body;
     }
 
+    /**
+     * Parses a required ISO-8601 instant timestamp.
+     */
     private Instant parseTimestamp(String timestamp) {
         if (timestamp == null || timestamp.isBlank()) {
             throw new IllegalArgumentException("timestamp is required");
@@ -169,6 +226,11 @@ public final class ApplianceHttpHandler implements HttpHandler {
         }
     }
 
+    /**
+     * Parses an optional operating state name case-insensitively.
+     *
+     * @return the matching state, or {@code null} when the input is {@code null}
+     */
     private OperatingState parseOperatingState(String operatingState) {
         if (operatingState == null) {
             return null;
@@ -184,6 +246,9 @@ public final class ApplianceHttpHandler implements HttpHandler {
         }
     }
 
+    /**
+     * Converts an appliance snapshot to its HTTP response representation.
+     */
     private ApplianceResponse toResponse(ApplianceSnapshot snapshot) {
         Appliance appliance = snapshot.appliance();
         ReadingResponse latestReading = snapshot.latestReading() == null
@@ -200,6 +265,9 @@ public final class ApplianceHttpHandler implements HttpHandler {
                 latestReading);
     }
 
+    /**
+     * Converts a domain reading to its HTTP response representation.
+     */
     private ReadingResponse toReadingResponse(SensorReading reading) {
         return new ReadingResponse(
                 reading.applianceId(),
@@ -209,10 +277,17 @@ public final class ApplianceHttpHandler implements HttpHandler {
                 reading.operatingState() == null ? null : reading.operatingState().name());
     }
 
+    /**
+     * Sends a JSON error response without an {@code Allow} header.
+     */
     private void sendError(HttpExchange exchange, int status, String message) throws IOException {
         sendError(exchange, status, message, null);
     }
 
+    /**
+     * Sends a JSON error response, optionally setting the {@code Allow} header for
+     * {@code 405} responses. Blank messages are replaced with a generic error.
+     */
     private void sendError(HttpExchange exchange, int status, String message, String allowedMethods)
             throws IOException {
         if (allowedMethods != null) {
@@ -222,6 +297,10 @@ public final class ApplianceHttpHandler implements HttpHandler {
         sendJson(exchange, status, new ErrorResponse(safeMessage));
     }
 
+    /**
+     * Serializes a response body as UTF-8 JSON, sets the response status and content type,
+     * and writes the body.
+     */
     private void sendJson(HttpExchange exchange, int status, Object body) throws IOException {
         byte[] payload = mapper.writeValueAsBytes(body);
         exchange.getResponseHeaders().set("Content-Type", "application/json; charset=utf-8");

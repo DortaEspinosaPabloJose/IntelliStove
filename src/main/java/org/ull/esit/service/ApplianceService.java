@@ -10,11 +10,27 @@ import org.ull.esit.repository.InMemoryApplianceRepository;
 import java.util.List;
 import java.util.Optional;
 
+/**
+ * Application service coordinating appliance registration, telemetry ingestion and
+ * observer notifications.
+ *
+ * <p>The service combines the appliance repository with the event publisher so that
+ * telemetry updates store the latest reading and notify internal observers. Telemetry
+ * ingestion is synchronized to serialize updates and preserve notification order.</p>
+ */
 public final class ApplianceService {
 
     private final InMemoryApplianceRepository repository;
     private final ApplianceEventPublisher publisher;
 
+    /**
+     * Creates a service backed by the supplied repository and event publisher.
+     *
+     * @param repository the appliance repository; must not be {@code null}
+     * @param publisher  the event publisher; must not be {@code null}
+     * @throws IllegalArgumentException if {@code repository} or {@code publisher} is
+     *                                  {@code null}
+     */
     public ApplianceService(InMemoryApplianceRepository repository, ApplianceEventPublisher publisher) {
         if (repository == null) {
             throw new IllegalArgumentException("repository is required");
@@ -26,6 +42,15 @@ public final class ApplianceService {
         this.publisher = publisher;
     }
 
+    /**
+     * Registers a new appliance.
+     *
+     * @param appliance the appliance to register; must not be {@code null}
+     * @return the registered appliance
+     * @throws IllegalArgumentException        if {@code appliance} is {@code null}
+     * @throws ApplianceAlreadyExistsException if the appliance identifier is already
+     *                                         registered
+     */
     public Appliance registerAppliance(Appliance appliance) {
         if (appliance == null) {
             throw new IllegalArgumentException("appliance is required");
@@ -36,6 +61,19 @@ public final class ApplianceService {
         return appliance;
     }
 
+    /**
+     * Ingests a telemetry reading for a registered appliance.
+     *
+     * <p>The reading's appliance identifier must match the requested appliance. The
+     * reading becomes the repository's latest reading for the appliance and is then
+     * published to registered observers.</p>
+     *
+     * @param applianceId the identifier of the target appliance
+     * @param reading     the telemetry reading to ingest; must not be {@code null}
+     * @throws IllegalArgumentException   if the reading is {@code null} or belongs to a
+     *                                    different appliance
+     * @throws ApplianceNotFoundException if the appliance is not registered
+     */
     public synchronized void ingestReading(String applianceId, SensorReading reading) {
         if (reading == null) {
             throw new IllegalArgumentException("reading is required");
@@ -49,16 +87,30 @@ public final class ApplianceService {
         publisher.notifyObservers(new ApplianceEvent(appliance, reading));
     }
 
+    /**
+     * Lists all registered appliances with their latest readings, ordered by identifier.
+     *
+     * @return an immutable list of appliance snapshots
+     */
     public List<ApplianceSnapshot> listAppliances() {
         return repository.findAll().stream()
                 .map(this::toSnapshot)
                 .toList();
     }
 
+    /**
+     * Finds one registered appliance with its latest reading.
+     *
+     * @param applianceId the appliance identifier
+     * @return a snapshot of the appliance, or an empty optional when it is not registered
+     */
     public Optional<ApplianceSnapshot> getAppliance(String applianceId) {
         return repository.findById(applianceId).map(this::toSnapshot);
     }
 
+    /**
+     * Builds a snapshot for an appliance using its current latest reading, if any.
+     */
     private ApplianceSnapshot toSnapshot(Appliance appliance) {
         return repository.findLatestReading(appliance.id())
                 .map(reading -> new ApplianceSnapshot(appliance, reading))

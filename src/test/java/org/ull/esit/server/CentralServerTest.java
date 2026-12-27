@@ -16,6 +16,9 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+/**
+ * Exercises the central server's HTTP/JSON API end to end against an ephemeral port.
+ */
 class CentralServerTest {
 
     private static final ObjectMapper MAPPER = new ObjectMapper();

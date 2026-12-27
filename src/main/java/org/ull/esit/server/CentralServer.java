@@ -7,20 +7,26 @@ import com.sun.net.httpserver.HttpServer;
 import org.ull.esit.observer.ApplianceEventPublisher;
 import org.ull.esit.observer.InMemoryTelemetryStore;
 import org.ull.esit.repository.InMemoryApplianceRepository;
+import org.ull.esit.repository.InMemoryTaskRepository;
+import org.ull.esit.repository.InMemoryUsageSessionRepository;
 import org.ull.esit.service.ApplianceService;
+import org.ull.esit.service.TaskService;
+import org.ull.esit.service.UsageTrackingService;
 
 import java.io.IOException;
 import java.net.InetSocketAddress;
+import java.time.Clock;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ExecutorService;
 
 /**
  * Bootstrap and lifecycle wrapper for the central server HTTP endpoint.
  *
- * <p>The server wires together the in-memory repository, telemetry store, event
- * publisher and appliance service, then serves the {@code /api/appliances} API using the
- * JDK HTTP server and a virtual-thread-per-request executor. It also serves the static
- * browser dashboard at {@code /}. JSON responses omit {@code null} properties.</p>
+ * <p>The server wires together the in-memory repositories, telemetry store, event
+ * publisher, appliance, task and tracking services, then serves the
+ * {@code /api/appliances} API using the JDK HTTP server and a virtual-thread-per-request
+ * executor. It also serves the static browser dashboard at {@code /}. JSON responses omit
+ * {@code null} properties.</p>
  */
 public final class CentralServer implements AutoCloseable {
 
@@ -42,7 +48,11 @@ public final class CentralServer implements AutoCloseable {
         ApplianceEventPublisher publisher = new ApplianceEventPublisher();
         InMemoryTelemetryStore telemetryStore = new InMemoryTelemetryStore();
         publisher.register(telemetryStore);
+        Clock clock = Clock.systemUTC();
         ApplianceService service = new ApplianceService(repository, publisher, telemetryStore);
+        TaskService taskService = new TaskService(repository, new InMemoryTaskRepository(), clock);
+        UsageTrackingService trackingService = new UsageTrackingService(
+                repository, telemetryStore, new InMemoryUsageSessionRepository(), clock);
 
         ObjectMapper mapper = JsonMapper.builder()
                 .defaultPropertyInclusion(JsonInclude.Value.construct(
@@ -50,7 +60,9 @@ public final class CentralServer implements AutoCloseable {
                         JsonInclude.Include.NON_NULL))
                 .build();
         this.server = HttpServer.create(new InetSocketAddress(port), 0);
-        this.server.createContext("/api/appliances", new ApplianceHttpHandler(service, mapper));
+        this.server.createContext(
+                "/api/appliances",
+                new ApplianceHttpHandler(service, taskService, trackingService, mapper));
         this.server.createContext("/", new StaticResourceHandler());
         this.executor = Executors.newVirtualThreadPerTaskExecutor();
         this.server.setExecutor(executor);

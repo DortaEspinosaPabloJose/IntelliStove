@@ -157,6 +157,74 @@ The Builder pattern allows these objects to be constructed incrementally while v
 - Avoid introducing builders for simple objects that can be constructed easily using a regular constructor.
 - Keep object construction separate from the business logic that uses the object.
 
+### 6.3. Capability Model, Usage Tracking and Automatic Tasks
+
+The central server, appliance controllers and browser dashboard share a capability-aware
+contract for optional operations.
+
+#### 6.3.1. Capabilities
+
+Each registered appliance advertises an explicit, ordered set of `ApplianceCapability`
+values separately from its telemetry `sensors`. A capability describes an action the
+appliance controller can perform rather than a measurement it reports. The capability
+list includes `USAGE_TRACKING` and the ten task capabilities `START_AT_LEVEL`,
+`BAKE_AT_TEMPERATURE`, `START_PROGRAM`, `SUPER_COOL`, `KEEP_WARM`, `PREHEAT`,
+`DELAYED_START`, `AUTO_SHUTOFF`, `DEFROST` and `ECO_MODE`.
+
+Capabilities are established at registration and returned by appliance queries. The
+server rejects tracking or task requests that require a capability the appliance did not
+advertise, and the dashboard uses the same list to hide unsupported controls and task
+types. Appliances without capabilities remain valid and continue to support telemetry.
+
+#### 6.3.2. Usage Tracking
+
+`UsageTrackingService` manages in-memory `UsageSession` records through
+`InMemoryUsageSessionRepository`. At most one session per appliance may be active.
+Starting a session records its start instant; stopping it records its end instant.
+Completed sessions are retained and returned by the tracking query endpoint, newest
+first.
+
+Session summaries are derived from the `InMemoryTelemetryStore` history rather than a
+duplicated counter. Readings whose timestamps fall within the session interval contribute
+to the reading count and temperature statistics: current, minimum, maximum and average
+temperature. Sessions without temperature readings omit temperature values. Elapsed
+duration is computed from the injected `Clock` for active sessions and from the stored
+start and end instants for completed sessions.
+
+#### 6.3.3. Automatic Tasks
+
+`TaskService` manages `ApplianceTask` snapshots through `InMemoryTaskRepository` and
+validates each request against the task capability and the fixed `TaskType` validation
+rules. `TaskType` owns the parameter schema for each task type, including allowed ranges
+and required fields; `TaskParameters` carries only the optional parameters a task type
+may use. Invalid or irrelevant parameters are rejected before persistence.
+
+Tasks follow the lifecycle `PENDING → RUNNING → COMPLETED | FAILED`, with cancellation
+possible from `PENDING` or `RUNNING` into `CANCELLED`. Creation always yields a
+`PENDING` task. Appliance controllers poll the task endpoint, claim pending tasks and
+report transitions through `PATCH`; the dashboard can cancel active tasks. Terminal
+states reject further transitions. Task mutations are synchronized so concurrent
+requests preserve lifecycle invariants.
+
+The server does not execute appliance commands itself. It stores desired tasks and
+records controller-reported state. This keeps the central server independent of specific
+appliance hardware while allowing controllers to poll at their own cadence.
+
+#### 6.3.4. Simulator and Dashboard Integration
+
+The showcase simulator registers `fridge-1`, `oven-1`, `dishwasher-1` and `stove-1` with
+their respective capability lists. Each `SimulatedApplianceController` polls tasks for
+its appliance, claims one pending task at a time, reports `RUNNING`, applies a simplified
+synthetic effect from `SimulatedAppliance` to subsequent telemetry readings and reports
+`COMPLETED` when the simulated duration or preheat target is reached. Cancelled tasks
+release the active synthetic effect without reporting completion.
+
+The browser dashboard loads appliances, telemetry history, tracking state and tasks on
+each refresh. It renders tracking and task sections only when the appliance advertises
+the relevant capabilities. The task creation popup is generated dynamically: the task
+type selector lists only the appliance's supported task capabilities and the form fields
+are rebuilt from that task type's parameter schema when the selection changes.
+
 ## 7. Pattern Usage Guidelines
 
 - MVC and Client-Server define the overall organization of the system.
@@ -171,7 +239,7 @@ PlantUML diagrams document the structure of the three major modules:
 
 - Central server: class diagram generated from the implemented Java classes.
 - Appliance controllers: class diagram generated from the implemented synthetic simulator classes in `org.ull.esit.appliances`. Real appliance hardware controllers are not implemented yet.
-- Clients (User Interface): component diagram for the static browser dashboard served from `src/main/resources/web`. Configuration controls and other client functionality are not implemented yet.
+- Clients (User Interface): component diagram for the static browser dashboard served from `src/main/resources/web`. The dashboard implements capability-gated tracking controls, task creation and cancellation, and the dynamic task popup; general configuration controls are not implemented yet.
 
 The diagram sources and rendered SVGs are stored in `docs/uml/` and embedded in `docs/uml/README.md`. Run `./scripts/generate-uml.sh` after Java source changes that affect a module diagram. The `.puml` and `.svg` files are generated and must not be edited manually.
 

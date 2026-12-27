@@ -5,17 +5,36 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpHandler;
 import org.ull.esit.model.Appliance;
+import org.ull.esit.model.ApplianceCapability;
 import org.ull.esit.model.ApplianceSnapshot;
+import org.ull.esit.model.ApplianceTask;
 import org.ull.esit.model.OperatingState;
 import org.ull.esit.model.SensorReading;
+import org.ull.esit.model.TaskParameters;
+import org.ull.esit.model.TaskStatus;
+import org.ull.esit.model.TaskType;
+import org.ull.esit.model.UsageSessionSummary;
+import org.ull.esit.model.UsageTrackingState;
 import org.ull.esit.server.ApiModels.ApplianceResponse;
+import org.ull.esit.server.ApiModels.CreateTaskRequest;
 import org.ull.esit.server.ApiModels.ErrorResponse;
 import org.ull.esit.server.ApiModels.ReadingResponse;
 import org.ull.esit.server.ApiModels.RegisterApplianceRequest;
+import org.ull.esit.server.ApiModels.TaskParametersResponse;
+import org.ull.esit.server.ApiModels.TaskResponse;
+import org.ull.esit.server.ApiModels.TaskStatusRequest;
 import org.ull.esit.server.ApiModels.TelemetryRequest;
+import org.ull.esit.server.ApiModels.TrackingResponse;
+import org.ull.esit.server.ApiModels.UsageSessionResponse;
 import org.ull.esit.service.ApplianceAlreadyExistsException;
 import org.ull.esit.service.ApplianceNotFoundException;
 import org.ull.esit.service.ApplianceService;
+import org.ull.esit.service.InvalidTaskTransitionException;
+import org.ull.esit.service.TaskNotFoundException;
+import org.ull.esit.service.TaskService;
+import org.ull.esit.service.TrackingConflictException;
+import org.ull.esit.service.UnsupportedCapabilityException;
+import org.ull.esit.service.UsageTrackingService;
 
 import java.io.IOException;
 import java.io.OutputStream;
@@ -38,12 +57,21 @@ import java.util.Locale;
  *   <li>{@code GET /api/appliances/{id}/telemetry}: list a registered appliance's
  *   telemetry history.</li>
  *   <li>{@code POST /api/appliances/{id}/telemetry}: ingest one telemetry reading.</li>
+ *   <li>{@code GET /api/appliances/{id}/tracking}: get active and completed tracking
+ *   sessions.</li>
+ *   <li>{@code POST /api/appliances/{id}/tracking}: start usage tracking.</li>
+ *   <li>{@code POST /api/appliances/{id}/tracking/stop}: stop active usage tracking.</li>
+ *   <li>{@code GET /api/appliances/{id}/tasks}: list automatic tasks.</li>
+ *   <li>{@code POST /api/appliances/{id}/tasks}: create an automatic task.</li>
+ *   <li>{@code PATCH /api/appliances/{id}/tasks/{taskId}}: report a controller status
+ *   transition.</li>
+ *   <li>{@code POST /api/appliances/{id}/tasks/{taskId}/cancel}: cancel a task.</li>
  * </ul>
  *
- * <p>Invalid input is translated into a {@code 400} response, unknown appliances or
- * routes into {@code 404}, duplicate registrations into {@code 409}, unsupported methods
- * into {@code 405}, and unexpected failures into {@code 500}. The exchange is always
- * closed after handling.</p>
+ * <p>Invalid input is translated into a {@code 400} response, unknown appliances, tasks or
+ * routes into {@code 404}, duplicate registrations and state conflicts into {@code 409},
+ * unsupported methods into {@code 405}, and unexpected failures into {@code 500}. The
+ * exchange is always closed after handling.</p>
  */
 public final class ApplianceHttpHandler implements HttpHandler {
 
@@ -51,25 +79,43 @@ public final class ApplianceHttpHandler implements HttpHandler {
     private static final String BASE_PATH = "/api/appliances";
 
     private final ApplianceService service;
+    private final TaskService taskService;
+    private final UsageTrackingService trackingService;
     private final ObjectMapper mapper;
 
     /**
-     * Creates a handler backed by the supplied service and JSON mapper.
+     * Creates a handler backed by the supplied services and JSON mapper.
      *
-     * @param service the appliance service used to process requests; must not be
-     *                {@code null}
-     * @param mapper  the mapper used to deserialize requests and serialize responses; must
-     *                not be {@code null}
-     * @throws IllegalArgumentException if {@code service} or {@code mapper} is {@code null}
+     * @param service         the appliance service used to process appliance and telemetry
+     *                        requests; must not be {@code null}
+     * @param taskService     the service used to manage automatic tasks; must not be
+     *                        {@code null}
+     * @param trackingService the service used to manage usage tracking; must not be
+     *                        {@code null}
+     * @param mapper          the mapper used to deserialize requests and serialize
+     *                        responses; must not be {@code null}
+     * @throws IllegalArgumentException if any dependency is {@code null}
      */
-    public ApplianceHttpHandler(ApplianceService service, ObjectMapper mapper) {
+    public ApplianceHttpHandler(
+            ApplianceService service,
+            TaskService taskService,
+            UsageTrackingService trackingService,
+            ObjectMapper mapper) {
         if (service == null) {
             throw new IllegalArgumentException("service is required");
+        }
+        if (taskService == null) {
+            throw new IllegalArgumentException("taskService is required");
+        }
+        if (trackingService == null) {
+            throw new IllegalArgumentException("trackingService is required");
         }
         if (mapper == null) {
             throw new IllegalArgumentException("mapper is required");
         }
         this.service = service;
+        this.taskService = taskService;
+        this.trackingService = trackingService;
         this.mapper = mapper;
     }
 
@@ -88,10 +134,14 @@ public final class ApplianceHttpHandler implements HttpHandler {
             sendError(exchange, 400, exception.getMessage());
         } catch (JsonProcessingException exception) {
             sendError(exchange, 400, "Invalid JSON request body");
-        } catch (ApplianceNotFoundException exception) {
+        } catch (ApplianceNotFoundException | TaskNotFoundException exception) {
             sendError(exchange, 404, exception.getMessage());
-        } catch (ApplianceAlreadyExistsException exception) {
+        } catch (ApplianceAlreadyExistsException
+                 | TrackingConflictException
+                 | InvalidTaskTransitionException exception) {
             sendError(exchange, 409, exception.getMessage());
+        } catch (UnsupportedCapabilityException exception) {
+            sendError(exchange, 400, exception.getMessage());
         } catch (RuntimeException exception) {
             LOGGER.log(Level.ERROR, "Unexpected error while handling an HTTP request", exception);
             sendError(exchange, 500, "Internal server error");
@@ -115,10 +165,31 @@ public final class ApplianceHttpHandler implements HttpHandler {
             handleCollection(exchange);
         } else if (segments.size() == 1) {
             handleAppliance(exchange, segments.getFirst());
-        } else if (segments.size() == 2 && "telemetry".equals(segments.get(1))) {
-            handleTelemetry(exchange, segments.getFirst());
+        } else if (segments.size() == 2) {
+            handleApplianceSubresource(exchange, segments.getFirst(), segments.get(1));
+        } else if (segments.size() == 3 && "tracking".equals(segments.get(1))
+                && "stop".equals(segments.get(2))) {
+            handleTrackingStop(exchange, segments.getFirst());
+        } else if (segments.size() == 3 && "tasks".equals(segments.get(1))) {
+            handleTask(exchange, segments.getFirst(), segments.get(2));
+        } else if (segments.size() == 4 && "tasks".equals(segments.get(1))
+                && "cancel".equals(segments.get(3))) {
+            handleTaskCancel(exchange, segments.getFirst(), segments.get(2));
         } else {
             sendError(exchange, 404, "Endpoint not found");
+        }
+    }
+
+    /**
+     * Dispatches a two-segment appliance subresource route.
+     */
+    private void handleApplianceSubresource(
+            HttpExchange exchange, String applianceId, String subresource) throws IOException {
+        switch (subresource) {
+            case "telemetry" -> handleTelemetry(exchange, applianceId);
+            case "tracking" -> handleTracking(exchange, applianceId);
+            case "tasks" -> handleTasks(exchange, applianceId);
+            default -> sendError(exchange, 404, "Endpoint not found");
         }
     }
 
@@ -191,6 +262,89 @@ public final class ApplianceHttpHandler implements HttpHandler {
     }
 
     /**
+     * Handles {@code GET} tracking queries and {@code POST} tracking start requests.
+     */
+    private void handleTracking(HttpExchange exchange, String applianceId) throws IOException {
+        String method = exchange.getRequestMethod();
+        if ("GET".equals(method)) {
+            UsageTrackingState state = trackingService.getTracking(applianceId);
+            sendJson(exchange, 200, toTrackingResponse(state));
+        } else if ("POST".equals(method)) {
+            UsageSessionSummary session = trackingService.startTracking(applianceId);
+            sendJson(exchange, 201, toUsageSessionResponse(session));
+        } else {
+            sendError(exchange, 405, "Method not allowed", "GET, POST");
+        }
+    }
+
+    /**
+     * Handles {@code POST} requests that stop active usage tracking.
+     */
+    private void handleTrackingStop(HttpExchange exchange, String applianceId) throws IOException {
+        if (!"POST".equals(exchange.getRequestMethod())) {
+            sendError(exchange, 405, "Method not allowed", "POST");
+            return;
+        }
+        UsageSessionSummary session = trackingService.stopTracking(applianceId);
+        sendJson(exchange, 200, toUsageSessionResponse(session));
+    }
+
+    /**
+     * Handles {@code GET} task listings and {@code POST} task creation requests.
+     */
+    private void handleTasks(HttpExchange exchange, String applianceId) throws IOException {
+        String method = exchange.getRequestMethod();
+        if ("GET".equals(method)) {
+            List<TaskResponse> tasks = taskService.listTasks(applianceId).stream()
+                    .map(this::toTaskResponse)
+                    .toList();
+            sendJson(exchange, 200, tasks);
+        } else if ("POST".equals(method)) {
+            CreateTaskRequest request = readBody(exchange, CreateTaskRequest.class);
+            TaskType type = TaskType.parse(request.type());
+            TaskParameters parameters = new TaskParameters(
+                    request.durationMinutes(),
+                    request.level(),
+                    request.targetTemperature(),
+                    request.program(),
+                    request.delayMinutes());
+            ApplianceTask task = taskService.createTask(applianceId, type, parameters);
+            sendJson(exchange, 201, toTaskResponse(task));
+        } else {
+            sendError(exchange, 405, "Method not allowed", "GET, POST");
+        }
+    }
+
+    /**
+     * Handles {@code PATCH} controller status updates for one task.
+     */
+    private void handleTask(
+            HttpExchange exchange, String applianceId, String taskId) throws IOException {
+        if (!"PATCH".equals(exchange.getRequestMethod())) {
+            sendError(exchange, 405, "Method not allowed", "PATCH");
+            return;
+        }
+        TaskStatusRequest request = readBody(exchange, TaskStatusRequest.class);
+        TaskStatus target = TaskStatus.parse(request.status());
+        ApplianceTask task = taskService.transitionTask(
+                applianceId, taskId, target, request.errorMessage());
+        sendJson(exchange, 200, toTaskResponse(task));
+    }
+
+    /**
+     * Handles {@code POST} requests that cancel a task.
+     */
+    private void handleTaskCancel(
+            HttpExchange exchange, String applianceId, String taskId) throws IOException {
+        if (!"POST".equals(exchange.getRequestMethod())) {
+            sendError(exchange, 405, "Method not allowed", "POST");
+            return;
+        }
+        ApplianceTask task = taskService.cancelTask(applianceId, taskId);
+        sendJson(exchange, 200, toTaskResponse(task));
+    }
+
+    /**
      * Handles {@code POST} requests that register a new appliance.
      */
     private void registerAppliance(HttpExchange exchange) throws IOException {
@@ -204,6 +358,11 @@ public final class ApplianceHttpHandler implements HttpHandler {
                 .networkAddress(request.networkAddress());
         if (request.sensors() != null) {
             builder.sensors(request.sensors());
+        }
+        if (request.capabilities() != null) {
+            for (String capability : request.capabilities()) {
+                builder.addCapability(ApplianceCapability.parse(capability));
+            }
         }
         Appliance appliance = builder.build();
         service.registerAppliance(appliance);
@@ -271,7 +430,57 @@ public final class ApplianceHttpHandler implements HttpHandler {
                 appliance.model(),
                 appliance.networkAddress(),
                 List.copyOf(appliance.sensors()),
+                appliance.capabilities().stream().map(Enum::name).toList(),
                 latestReading);
+    }
+
+    /**
+     * Converts a task snapshot to its HTTP response representation.
+     */
+    private TaskResponse toTaskResponse(ApplianceTask task) {
+        TaskParameters parameters = task.parameters();
+        return new TaskResponse(
+                task.id(),
+                task.applianceId(),
+                task.type().name(),
+                new TaskParametersResponse(
+                        parameters.durationMinutes(),
+                        parameters.level(),
+                        parameters.targetTemperature(),
+                        parameters.program(),
+                        parameters.delayMinutes()),
+                task.status().name(),
+                task.createdAt().toString(),
+                task.startedAt() == null ? null : task.startedAt().toString(),
+                task.completedAt() == null ? null : task.completedAt().toString(),
+                task.errorMessage());
+    }
+
+    /**
+     * Converts a tracking state snapshot to its HTTP response representation.
+     */
+    private TrackingResponse toTrackingResponse(UsageTrackingState state) {
+        return new TrackingResponse(
+                state.active() == null ? null : toUsageSessionResponse(state.active()),
+                state.completed().stream().map(this::toUsageSessionResponse).toList());
+    }
+
+    /**
+     * Converts a usage-session summary to its HTTP response representation.
+     */
+    private UsageSessionResponse toUsageSessionResponse(UsageSessionSummary summary) {
+        return new UsageSessionResponse(
+                summary.id(),
+                summary.applianceId(),
+                summary.startedAt().toString(),
+                summary.endedAt() == null ? null : summary.endedAt().toString(),
+                summary.active(),
+                summary.durationSeconds(),
+                summary.readingCount(),
+                summary.currentTemperature(),
+                summary.minimumTemperature(),
+                summary.maximumTemperature(),
+                summary.averageTemperature());
     }
 
     /**

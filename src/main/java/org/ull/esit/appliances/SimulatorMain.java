@@ -15,9 +15,10 @@ import java.util.concurrent.TimeUnit;
  * Standalone synthetic appliance fleet that publishes artificial telemetry to the
  * central server.
  *
- * <p>The process registers a fridge, an oven and a dishwasher, then sends one reading
- * per appliance every two seconds. It is intended for showcases and manual verification;
- * stop it with Ctrl+C when the demo is finished.</p>
+ * <p>The process registers a fridge, an oven, a dishwasher and a stove, polls automatic
+ * tasks through the central server API and sends one reading per appliance every two
+ * seconds. It is intended for showcases and manual verification; stop it with Ctrl+C when
+ * the demo is finished.</p>
  */
 public final class SimulatorMain {
 
@@ -45,7 +46,8 @@ public final class SimulatorMain {
         List<SimulatedAppliance> appliances = List.of(
                 SimulatedAppliance.fridge(),
                 SimulatedAppliance.oven(),
-                SimulatedAppliance.dishwasher());
+                SimulatedAppliance.dishwasher(),
+                SimulatedAppliance.stove());
 
         for (SimulatedAppliance appliance : appliances) {
             boolean created = client.register(appliance);
@@ -55,12 +57,15 @@ public final class SimulatorMain {
                 System.out.printf("Simulated appliance %s already registered; resuming%n", appliance.id());
             }
         }
+        List<SimulatedApplianceController> controllers = appliances.stream()
+                .map(appliance -> new SimulatedApplianceController(appliance, client))
+                .toList();
 
         ScheduledExecutorService scheduler = Executors.newSingleThreadScheduledExecutor();
         Runtime.getRuntime().addShutdownHook(new Thread(
                 () -> scheduler.shutdownNow(), "intellistove-simulator-shutdown"));
         scheduler.scheduleAtFixedRate(
-                () -> publishReadings(appliances, client),
+                () -> publishReadings(controllers, client),
                 0,
                 PUBLISH_INTERVAL_MILLIS,
                 TimeUnit.MILLISECONDS);
@@ -74,19 +79,21 @@ public final class SimulatorMain {
         }
     }
 
-    private static void publishReadings(List<SimulatedAppliance> appliances, SimulatorClient client) {
+    private static void publishReadings(
+            List<SimulatedApplianceController> controllers, SimulatorClient client) {
         Instant timestamp = Instant.now();
-        for (SimulatedAppliance appliance : appliances) {
-            SimulatedReading reading = appliance.nextReading(timestamp);
+        for (SimulatedApplianceController controller : controllers) {
+            String applianceId = controller.appliance().id();
             try {
+                SimulatedReading reading = controller.tick(timestamp);
                 client.sendReading(reading);
             } catch (IOException exception) {
-                LOGGER.log(Level.WARNING, "Failed to send telemetry for " + appliance.id(), exception);
+                LOGGER.log(Level.WARNING, "Failed to simulate telemetry for " + applianceId, exception);
             } catch (InterruptedException exception) {
                 Thread.currentThread().interrupt();
                 return;
             } catch (RuntimeException exception) {
-                LOGGER.log(Level.WARNING, "Failed to simulate telemetry for " + appliance.id(), exception);
+                LOGGER.log(Level.WARNING, "Failed to simulate telemetry for " + applianceId, exception);
             }
         }
     }

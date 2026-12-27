@@ -15,14 +15,22 @@ package "org.ull.esit.appliances" {
     - model : String
     - networkAddress : String
     - sensors : List<String>
+    - capabilities : List<ApplianceCapability>
     - temperatures : List<Double>
     - powerUsages : List<Double>
     - operatingStates : List<OperatingState>
     - nextIndex : int
-    - SimulatedAppliance(id : String, name : String, type : String, manufacturer : String, model : String, networkAddress : String, sensors : List<String>, temperatures : List<Double>, powerUsages : List<Double>, operatingStates : List<OperatingState>)
+    - lastTemperature : Double
+    - activeTaskType : TaskType
+    - activeTaskParameters : TaskParameters
+    - activeTaskStartedAt : Instant
+    - initialTaskTemperature : double
+    - taskTemperature : double
+    - SimulatedAppliance(id : String, name : String, type : String, manufacturer : String, model : String, networkAddress : String, sensors : List<String>, capabilities : List<ApplianceCapability>, temperatures : List<Double>, powerUsages : List<Double>, operatingStates : List<OperatingState>)
     {static} + fridge() : SimulatedAppliance
     {static} + oven() : SimulatedAppliance
     {static} + dishwasher() : SimulatedAppliance
+    {static} + stove() : SimulatedAppliance
     + id() : String
     + name() : String
     + type() : String
@@ -30,7 +38,37 @@ package "org.ull.esit.appliances" {
     + model() : String
     + networkAddress() : String
     + sensors() : List<String>
+    + capabilities() : List<ApplianceCapability>
+    + beginTask(type : TaskType, parameters : TaskParameters, startedAt : Instant) : void
+    + clearTask() : void
+    + hasActiveTask() : boolean
+    + isTaskComplete(timestamp : Instant) : boolean
     + nextReading(timestamp : Instant) : SimulatedReading
+    - nextNormalReading(timestamp : Instant) : SimulatedReading
+    - nextTaskReading(timestamp : Instant) : SimulatedReading
+    - levelReading(timestamp : Instant, parameters : TaskParameters, elapsedSeconds : double) : SimulatedReading
+    - bakeReading(timestamp : Instant, parameters : TaskParameters, elapsedSeconds : double) : SimulatedReading
+    - programReading(timestamp : Instant, parameters : TaskParameters, elapsedSeconds : double) : SimulatedReading
+    - superCoolReading(timestamp : Instant, elapsedSeconds : double) : SimulatedReading
+    - keepWarmReading(timestamp : Instant, parameters : TaskParameters, elapsedSeconds : double) : SimulatedReading
+    - preheatReading(timestamp : Instant, parameters : TaskParameters, elapsedSeconds : double) : SimulatedReading
+    - delayedStartReading(timestamp : Instant, parameters : TaskParameters, elapsedSeconds : double) : SimulatedReading
+    - defrostReading(timestamp : Instant, elapsedSeconds : double) : SimulatedReading
+    - ecoReading(timestamp : Instant) : SimulatedReading
+    - defaultRunTarget() : double
+    - taskDurationSeconds() : long
+    - ramp(initial : double, target : double, elapsedSeconds : double, rampSeconds : double) : double
+    {static} - roundOneDecimal(value : double) : double
+    - reading(timestamp : Instant, temperature : double, powerUsage : double, state : OperatingState) : SimulatedReading
+  }
+  class SimulatedApplianceController {
+    - appliance : SimulatedAppliance
+    - client : SimulatorClient
+    - activeTaskId : String
+    ~ SimulatedApplianceController(appliance : SimulatedAppliance, client : SimulatorClient)
+    ~ appliance() : SimulatedAppliance
+    ~ tick(timestamp : Instant) : SimulatedReading
+    - reconcileTask(tasks : List<SimulatedTask>, timestamp : Instant) : void
   }
   class SimulatedReading <<record>> {
     - applianceId : String
@@ -38,6 +76,13 @@ package "org.ull.esit.appliances" {
     - temperature : Double
     - powerUsage : Double
     - operatingState : OperatingState
+  }
+  class SimulatedTask <<record>> {
+    - id : String
+    - type : TaskType
+    - parameters : TaskParameters
+    - status : TaskStatus
+    - startedAt : Instant
   }
   class SimulatorClient {
     {static} - REQUEST_TIMEOUT : Duration
@@ -47,6 +92,11 @@ package "org.ull.esit.appliances" {
     ~ SimulatorClient(baseUrl : String, mapper : ObjectMapper)
     ~ register(appliance : SimulatedAppliance) : boolean
     ~ sendReading(reading : SimulatedReading) : void
+    ~ fetchTasks(applianceId : String) : List<SimulatedTask>
+    ~ updateTaskStatus(applianceId : String, taskId : String, status : TaskStatus, errorMessage : String) : void
+    {static} - nullableInt(node : JsonNode, field : String) : Integer
+    {static} - nullableDouble(node : JsonNode, field : String) : Double
+    {static} - nullableText(node : JsonNode, field : String) : String
     {static} - stripTrailingSlashes(value : String) : String
   }
   class SimulatorMain {
@@ -55,14 +105,20 @@ package "org.ull.esit.appliances" {
     {static} - PUBLISH_INTERVAL_MILLIS : long
     - SimulatorMain()
     {static} + main(args : String[]) : void
-    {static} - publishReadings(appliances : List<SimulatedAppliance>, client : SimulatorClient) : void
+    {static} - publishReadings(controllers : List<SimulatedApplianceController>, client : SimulatorClient) : void
   }
 }
 
+SimulatedApplianceController --> SimulatedAppliance : appliance
+SimulatedApplianceController --> SimulatorClient : client
 SimulatedAppliance ..> SimulatedReading
+SimulatedApplianceController ..> SimulatedReading
+SimulatedApplianceController ..> SimulatedTask
 SimulatorClient ..> SimulatedAppliance
 SimulatorClient ..> SimulatedReading
+SimulatorClient ..> SimulatedTask
 SimulatorMain ..> SimulatedAppliance
+SimulatorMain ..> SimulatedApplianceController
 SimulatorMain ..> SimulatedReading
 SimulatorMain ..> SimulatorClient
 

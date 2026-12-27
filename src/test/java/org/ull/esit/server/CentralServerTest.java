@@ -53,6 +53,9 @@ class CentralServerTest {
         assertEquals(200, script.statusCode());
         assertTrue(contentType(script).startsWith("application/javascript"));
         assertTrue(script.body().contains("/api/appliances"));
+        assertTrue(script.body().contains("/tasks"));
+        assertTrue(script.body().contains("/tracking"));
+        assertTrue(index.body().contains("task-modal"));
 
         HttpResponse<String> missing = sendTo(serverUrl + "/missing", "GET", null);
         assertEquals(404, missing.statusCode());
@@ -153,6 +156,172 @@ class CentralServerTest {
         assertEquals("STANDBY", readings.get(1).get("operatingState").asText());
 
         assertEquals(404, get("/missing/telemetry").statusCode());
+    }
+
+    @Test
+    void registersCapabilitiesAndRejectsUnknownCapabilities() throws Exception {
+        HttpResponse<String> created = post("/", """
+                {
+                  "id": "stove-1",
+                  "name": "Kitchen stove",
+                  "type": "stove",
+                  "capabilities": ["USAGE_TRACKING", "START_AT_LEVEL", "KEEP_WARM"]
+                }
+                """);
+        assertEquals(201, created.statusCode());
+        JsonNode createdBody = MAPPER.readTree(created.body());
+        assertEquals(3, createdBody.get("capabilities").size());
+        assertEquals("USAGE_TRACKING", createdBody.get("capabilities").get(0).asText());
+
+        HttpResponse<String> fetched = get("/stove-1");
+        assertEquals(200, fetched.statusCode());
+        assertEquals(3, MAPPER.readTree(fetched.body()).get("capabilities").size());
+
+        HttpResponse<String> invalid = post("/", """
+                {"id": "bad-1", "name": "Bad", "type": "other", "capabilities": ["FLY"]}
+                """);
+        assertEquals(400, invalid.statusCode());
+    }
+
+    @Test
+    void managesUsageTrackingSessions() throws Exception {
+        post("/", """
+                {
+                  "id": "fridge-1",
+                  "name": "Kitchen fridge",
+                  "type": "refrigerator",
+                  "capabilities": ["USAGE_TRACKING"]
+                }
+                """);
+
+        HttpResponse<String> started = post("/fridge-1/tracking", null);
+        assertEquals(201, started.statusCode());
+        JsonNode startedBody = MAPPER.readTree(started.body());
+        assertTrue(startedBody.get("active").asBoolean());
+        assertEquals("fridge-1", startedBody.get("applianceId").asText());
+        assertEquals(0, startedBody.get("durationSeconds").asLong());
+
+        HttpResponse<String> duplicate = post("/fridge-1/tracking", null);
+        assertEquals(409, duplicate.statusCode());
+
+        post("/fridge-1/telemetry", """
+                {"timestamp": "%s", "temperature": 4.5}
+                """.formatted(java.time.Instant.now().toString()));
+        post("/fridge-1/telemetry", """
+                {"timestamp": "%s", "temperature": 5.5}
+                """.formatted(java.time.Instant.now().plusSeconds(1).toString()));
+
+        HttpResponse<String> active = get("/fridge-1/tracking");
+        assertEquals(200, active.statusCode());
+        JsonNode activeBody = MAPPER.readTree(active.body());
+        assertEquals(2, activeBody.get("active").get("readingCount").asInt());
+        assertEquals(5.5, activeBody.get("active").get("currentTemperature").asDouble());
+        assertEquals(4.5, activeBody.get("active").get("minimumTemperature").asDouble());
+        assertEquals(5.5, activeBody.get("active").get("maximumTemperature").asDouble());
+        assertEquals(5.0, activeBody.get("active").get("averageTemperature").asDouble());
+
+        HttpResponse<String> stopped = post("/fridge-1/tracking/stop", null);
+        assertEquals(200, stopped.statusCode());
+        JsonNode stoppedBody = MAPPER.readTree(stopped.body());
+        assertFalse(stoppedBody.get("active").asBoolean());
+        assertTrue(stoppedBody.has("endedAt"));
+
+        HttpResponse<String> history = get("/fridge-1/tracking");
+        assertEquals(200, history.statusCode());
+        JsonNode historyBody = MAPPER.readTree(history.body());
+        assertFalse(historyBody.has("active"));
+        assertEquals(1, historyBody.get("completed").size());
+
+        post("/", """
+                {"id": "plain-1", "name": "Plain", "type": "other"}
+                """);
+        assertEquals(400, post("/plain-1/tracking", null).statusCode());
+        assertEquals(404, get("/missing/tracking").statusCode());
+    }
+
+    @Test
+    void managesAutomaticTaskLifecycle() throws Exception {
+        post("/", """
+                {
+                  "id": "stove-1",
+                  "name": "Kitchen stove",
+                  "type": "stove",
+                  "capabilities": ["START_AT_LEVEL", "PREHEAT"]
+                }
+                """);
+
+        HttpResponse<String> created = post("/stove-1/tasks", """
+                {"type": "START_AT_LEVEL", "level": 4, "durationMinutes": 30}
+                """);
+        assertEquals(201, created.statusCode());
+        JsonNode createdBody = MAPPER.readTree(created.body());
+        String taskId = createdBody.get("id").asText();
+        assertEquals("PENDING", createdBody.get("status").asText());
+        assertEquals(4, createdBody.get("parameters").get("level").asInt());
+
+        assertEquals(400, post("/stove-1/tasks", """
+                {"type": "START_AT_LEVEL", "level": 9, "durationMinutes": 30}
+                """).statusCode());
+        assertEquals(400, post("/stove-1/tasks", """
+                {"type": "PREHEAT", "targetTemperature": 180, "durationMinutes": 10}
+                """).statusCode());
+        assertEquals(400, post("/stove-1/tasks", """
+                {"type": "BAKE_AT_TEMPERATURE", "targetTemperature": 180, "durationMinutes": 10}
+                """).statusCode());
+        assertEquals(404, post("/missing/tasks", """
+                {"type": "PREHEAT", "targetTemperature": 180}
+                """).statusCode());
+
+        HttpResponse<String> running = send(
+                "PATCH", "/stove-1/tasks/" + taskId, """
+                        {"status": "RUNNING"}
+                        """);
+        assertEquals(200, running.statusCode());
+        JsonNode runningBody = MAPPER.readTree(running.body());
+        assertEquals("RUNNING", runningBody.get("status").asText());
+        assertTrue(runningBody.has("startedAt"));
+
+        HttpResponse<String> completed = send(
+                "PATCH", "/stove-1/tasks/" + taskId, """
+                        {"status": "COMPLETED"}
+                        """);
+        assertEquals(200, completed.statusCode());
+        assertTrue(MAPPER.readTree(completed.body()).has("completedAt"));
+
+        assertEquals(409, send("PATCH", "/stove-1/tasks/" + taskId, """
+                {"status": "COMPLETED"}
+                """).statusCode());
+
+        HttpResponse<String> second = post("/stove-1/tasks", """
+                {"type": "PREHEAT", "targetTemperature": 180}
+                """);
+        String secondId = MAPPER.readTree(second.body()).get("id").asText();
+        HttpResponse<String> cancelled = post("/stove-1/tasks/" + secondId + "/cancel", null);
+        assertEquals(200, cancelled.statusCode());
+        assertEquals("CANCELLED", MAPPER.readTree(cancelled.body()).get("status").asText());
+
+        HttpResponse<String> failedTask = post("/stove-1/tasks", """
+                {"type": "PREHEAT", "targetTemperature": 180}
+                """);
+        String failedId = MAPPER.readTree(failedTask.body()).get("id").asText();
+        send("PATCH", "/stove-1/tasks/" + failedId, """
+                {"status": "RUNNING"}
+                """);
+        HttpResponse<String> failed = send(
+                "PATCH", "/stove-1/tasks/" + failedId, """
+                        {"status": "FAILED", "errorMessage": "Sensor unavailable"}
+                        """);
+        assertEquals(200, failed.statusCode());
+        assertEquals("Sensor unavailable",
+                MAPPER.readTree(failed.body()).get("errorMessage").asText());
+
+        HttpResponse<String> tasks = get("/stove-1/tasks");
+        assertEquals(200, tasks.statusCode());
+        assertEquals(3, MAPPER.readTree(tasks.body()).size());
+        assertEquals(404, post("/stove-1/tasks/missing/cancel", null).statusCode());
+        assertEquals(405, get("/stove-1/tasks/" + taskId).statusCode());
+        assertEquals(404, post("/stove-1/tracking/stop/extra", null).statusCode());
+        assertEquals(405, get("/stove-1/tracking/stop").statusCode());
     }
 
     @Test

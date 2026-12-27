@@ -5,6 +5,7 @@ import org.ull.esit.model.ApplianceSnapshot;
 import org.ull.esit.model.SensorReading;
 import org.ull.esit.observer.ApplianceEvent;
 import org.ull.esit.observer.ApplianceEventPublisher;
+import org.ull.esit.observer.InMemoryTelemetryStore;
 import org.ull.esit.repository.InMemoryApplianceRepository;
 
 import java.util.List;
@@ -14,32 +15,42 @@ import java.util.Optional;
  * Application service coordinating appliance registration, telemetry ingestion and
  * observer notifications.
  *
- * <p>The service combines the appliance repository with the event publisher so that
- * telemetry updates store the latest reading and notify internal observers. Telemetry
- * ingestion is synchronized to serialize updates and preserve notification order.</p>
+ * <p>The service combines the appliance repository, telemetry history store and event
+ * publisher so that telemetry updates store the latest reading, retain history and notify
+ * internal observers. Telemetry ingestion is synchronized to serialize updates and
+ * preserve notification order.</p>
  */
 public final class ApplianceService {
 
     private final InMemoryApplianceRepository repository;
     private final ApplianceEventPublisher publisher;
+    private final InMemoryTelemetryStore telemetryStore;
 
     /**
-     * Creates a service backed by the supplied repository and event publisher.
+     * Creates a service backed by the supplied repository, event publisher and telemetry
+     * store.
      *
-     * @param repository the appliance repository; must not be {@code null}
-     * @param publisher  the event publisher; must not be {@code null}
-     * @throws IllegalArgumentException if {@code repository} or {@code publisher} is
-     *                                  {@code null}
+     * @param repository     the appliance repository; must not be {@code null}
+     * @param publisher      the event publisher; must not be {@code null}
+     * @param telemetryStore the telemetry history store; must not be {@code null}
+     * @throws IllegalArgumentException if any dependency is {@code null}
      */
-    public ApplianceService(InMemoryApplianceRepository repository, ApplianceEventPublisher publisher) {
+    public ApplianceService(
+            InMemoryApplianceRepository repository,
+            ApplianceEventPublisher publisher,
+            InMemoryTelemetryStore telemetryStore) {
         if (repository == null) {
             throw new IllegalArgumentException("repository is required");
         }
         if (publisher == null) {
             throw new IllegalArgumentException("publisher is required");
         }
+        if (telemetryStore == null) {
+            throw new IllegalArgumentException("telemetryStore is required");
+        }
         this.repository = repository;
         this.publisher = publisher;
+        this.telemetryStore = telemetryStore;
     }
 
     /**
@@ -106,6 +117,20 @@ public final class ApplianceService {
      */
     public Optional<ApplianceSnapshot> getAppliance(String applianceId) {
         return repository.findById(applianceId).map(this::toSnapshot);
+    }
+
+    /**
+     * Returns the telemetry history stored for a registered appliance.
+     *
+     * @param applianceId the appliance identifier
+     * @return the readings in notification order, or an empty list when none have been
+     *         ingested
+     * @throws ApplianceNotFoundException if the appliance is not registered
+     */
+    public List<SensorReading> listTelemetry(String applianceId) {
+        repository.findById(applianceId)
+                .orElseThrow(() -> new ApplianceNotFoundException(applianceId));
+        return telemetryStore.readingsFor(applianceId);
     }
 
     /**

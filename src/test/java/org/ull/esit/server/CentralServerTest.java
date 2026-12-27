@@ -104,6 +104,36 @@ class CentralServerTest {
     }
 
     @Test
+    void returnsTelemetryHistoryInChronologicalOrder() throws Exception {
+        post("/", """
+                {"id": "fridge-1", "name": "Kitchen fridge", "type": "refrigerator"}
+                """);
+
+        HttpResponse<String> empty = get("/fridge-1/telemetry");
+        assertEquals(200, empty.statusCode());
+        assertEquals(0, MAPPER.readTree(empty.body()).size());
+
+        post("/fridge-1/telemetry", """
+                {"timestamp": "2026-01-01T10:15:30Z", "temperature": 4.5}
+                """);
+        post("/fridge-1/telemetry", """
+                {"timestamp": "2026-01-01T10:20:30Z", "temperature": 4.0, "operatingState": "STANDBY"}
+                """);
+
+        HttpResponse<String> history = get("/fridge-1/telemetry");
+        assertEquals(200, history.statusCode());
+        JsonNode readings = MAPPER.readTree(history.body());
+        assertTrue(readings.isArray());
+        assertEquals(2, readings.size());
+        assertEquals("2026-01-01T10:15:30Z", readings.get(0).get("timestamp").asText());
+        assertEquals(4.5, readings.get(0).get("temperature").asDouble());
+        assertEquals("2026-01-01T10:20:30Z", readings.get(1).get("timestamp").asText());
+        assertEquals("STANDBY", readings.get(1).get("operatingState").asText());
+
+        assertEquals(404, get("/missing/telemetry").statusCode());
+    }
+
+    @Test
     void returnsConflictAndNotFoundErrors() throws Exception {
         post("/", """
                 {"id": "fridge-1", "name": "Kitchen fridge", "type": "refrigerator"}
@@ -163,9 +193,9 @@ class CentralServerTest {
         assertEquals(405, putAppliance.statusCode());
         assertEquals("GET", putAppliance.headers().firstValue("Allow").orElse(""));
 
-        HttpResponse<String> getTelemetry = send("GET", "/fridge-1/telemetry", null);
-        assertEquals(405, getTelemetry.statusCode());
-        assertEquals("POST", getTelemetry.headers().firstValue("Allow").orElse(""));
+        HttpResponse<String> deleteTelemetry = send("DELETE", "/fridge-1/telemetry", null);
+        assertEquals(405, deleteTelemetry.statusCode());
+        assertEquals("GET, POST", deleteTelemetry.headers().firstValue("Allow").orElse(""));
     }
 
     private HttpResponse<String> get(String path) throws Exception {

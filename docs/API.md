@@ -102,6 +102,26 @@ Response: `201 Created`
 
 The reading becomes the appliance's latest reading and is published to registered internal observers.
 
+## Get telemetry history
+
+`GET /api/appliances/{id}/telemetry`
+
+Returns the telemetry readings stored for a registered appliance in chronological ingestion order, oldest first:
+
+```json
+[
+  {
+    "applianceId": "fridge-1",
+    "timestamp": "2026-01-01T10:15:30Z",
+    "temperature": 4.5,
+    "powerUsage": 120.0,
+    "operatingState": "ON"
+  }
+]
+```
+
+Response: `200 OK` with a JSON array of readings. When no telemetry has been received for the appliance, the response is an empty array. Returns `404 Not Found` for an unknown appliance.
+
 ## List appliances
 
 `GET /api/appliances`

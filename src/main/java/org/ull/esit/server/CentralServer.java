@@ -40,8 +40,9 @@ public final class CentralServer implements AutoCloseable {
     public CentralServer(int port) throws IOException {
         InMemoryApplianceRepository repository = new InMemoryApplianceRepository();
         ApplianceEventPublisher publisher = new ApplianceEventPublisher();
-        publisher.register(new InMemoryTelemetryStore());
-        ApplianceService service = new ApplianceService(repository, publisher);
+        InMemoryTelemetryStore telemetryStore = new InMemoryTelemetryStore();
+        publisher.register(telemetryStore);
+        ApplianceService service = new ApplianceService(repository, publisher, telemetryStore);
 
         ObjectMapper mapper = JsonMapper.builder()
                 .defaultPropertyInclusion(JsonInclude.Value.construct(

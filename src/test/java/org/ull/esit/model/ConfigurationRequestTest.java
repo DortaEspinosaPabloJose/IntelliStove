@@ -7,6 +7,10 @@ import java.util.Map;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
+/**
+ * Verifies construction, immutability and validation rules of
+ * {@link ConfigurationRequest}.
+ */
 class ConfigurationRequestTest {
 
     @Test

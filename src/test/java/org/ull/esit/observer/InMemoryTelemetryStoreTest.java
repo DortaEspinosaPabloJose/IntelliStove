@@ -10,6 +10,9 @@ import java.util.List;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+/**
+ * Verifies per-appliance reading storage in {@link InMemoryTelemetryStore}.
+ */
 class InMemoryTelemetryStoreTest {
 
     @Test

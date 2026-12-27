@@ -8,6 +8,9 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
+/**
+ * Verifies construction and validation rules of {@link SensorReading}.
+ */
 class SensorReadingTest {
 
     private static final Instant TIMESTAMP = Instant.parse("2026-01-01T10:15:30Z");

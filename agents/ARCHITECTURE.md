@@ -178,37 +178,83 @@ types. Appliances without capabilities remain valid and continue to support tele
 
 #### 6.3.2. Usage Tracking
 
-`UsageTrackingService` manages in-memory `UsageSession` records through
-`InMemoryUsageSessionRepository`. At most one session per appliance may be active.
-Starting a session records its start instant; stopping it records its end instant.
-Completed sessions are retained and returned by the tracking query endpoint, newest
-first.
+`UsageTrackingService` manages persisted `UsageSession` records through
+`SqliteUsageSessionRepository`. At most one session per appliance may be active and at
+most three sessions are retained per appliance in total, including the active session.
+Starting a session records its start instant and evicts the oldest completed session when
+the three-session limit would be exceeded; active sessions are never evicted. Eviction and
+session creation happen in one transaction so pre-existing over-limit or active-only data
+cannot leave the appliance inconsistent. Stopping a session records its end instant.
+Completed sessions are returned by the tracking query endpoint, newest first.
 
-Session summaries are derived from the `InMemoryTelemetryStore` history rather than a
-duplicated counter. Readings whose timestamps fall within the session interval contribute
-to the reading count and temperature statistics: current, minimum, maximum and average
+Session statistics are accumulated as telemetry events reach the service and persisted
+with the session, so they survive telemetry retention cleanup, default flushes and server
+restarts. Readings whose timestamps are not before the session start contribute to the
+reading count and temperature statistics: current, minimum, maximum and average
 temperature. Sessions without temperature readings omit temperature values. Elapsed
 duration is computed from the injected `Clock` for active sessions and from the stored
 start and end instants for completed sessions.
 
 #### 6.3.3. Automatic Tasks
 
-`TaskService` manages `ApplianceTask` snapshots through `InMemoryTaskRepository` and
+`TaskService` manages `ApplianceTask` snapshots through `SqliteTaskRepository` and
 validates each request against the task capability and the fixed `TaskType` validation
-rules. `TaskType` owns the parameter schema for each task type, including allowed ranges
-and required fields; `TaskParameters` carries only the optional parameters a task type
-may use. Invalid or irrelevant parameters are rejected before persistence.
+rules. Capability support is the only compatibility restriction; any number of supported
+tasks may be queued for an appliance. `TaskType` owns the parameter schema for each task
+type, including allowed ranges and required fields; `TaskParameters` carries only the
+optional parameters a task type may use. Invalid or irrelevant parameters are rejected
+before persistence.
 
-Tasks follow the lifecycle `PENDING → RUNNING → COMPLETED | FAILED`, with cancellation
-possible from `PENDING` or `RUNNING` into `CANCELLED`. Creation always yields a
-`PENDING` task. Appliance controllers poll the task endpoint, claim pending tasks and
-report transitions through `PATCH`; the dashboard can cancel active tasks. Terminal
-states reject further transitions. Task mutations are synchronized so concurrent
-requests preserve lifecycle invariants.
+Tasks are ordered per appliance by a persisted FIFO queue sequence and exposed as
+`ScheduledTask` views with `queuePosition`, `scheduledStartAt` and `scheduledEndAt`.
+Queue estimates accumulate known task durations from the current instant, or from the
+running task's actual start; queued tasks behind an unknown duration such as `PREHEAT`
+omit their start and end estimates, and `DELAYED_START` includes its delay in its
+duration. Tasks follow the lifecycle `SCHEDULED → RUNNING → COMPLETED | FAILED`, with
+cancellation possible from `SCHEDULED` or `RUNNING` into `CANCELLED`. Creation always
+yields a `SCHEDULED` task, and only the queue-head `SCHEDULED` task may start; at most one
+task may be `RUNNING` per appliance. Appliance controllers poll the task endpoint, claim
+the queue head and report transitions through `PATCH`; the dashboard can cancel active
+tasks. Terminal states reject further transitions. Task mutations are synchronized and
+transactional so concurrent requests preserve lifecycle invariants.
 
 The server does not execute appliance commands itself. It stores desired tasks and
 records controller-reported state. This keeps the central server independent of specific
 appliance hardware while allowing controllers to poll at their own cadence.
+
+#### 6.3.5. Persistence, Retention and Maintenance
+
+The server uses SQLite through the `sqlite-jdbc` driver with plain JDBC and hand-written
+SQL as defined in `src/main/resources/schema.sql`; no ORM is used. Repository interfaces
+(`ApplianceRepository`, `TelemetryRepository`, `UsageSessionRepository`,
+`TaskRepository` and `TransactionManager`) isolate services from JDBC details and are
+implemented by `Sqlite*Repository` classes. `SqliteDatabase` owns the shared connection,
+initializes the schema, creates parent directories for file-backed databases and
+coordinates synchronized reentrant transactions so multi-repository operations are
+atomic. `Instants` encodes instants in a fixed-width UTC ISO-8601 format so SQLite text
+comparisons preserve chronological order.
+
+`RetentionService` removes telemetry history and finished tasks older than 24 hours. It
+uses the server ingestion instant for telemetry and `completedAt` for terminal tasks; a
+latest telemetry reading is removed together with expired history. Active tasks and
+tracking sessions are never affected. The server injects a `Clock`, runs a periodic
+background purge, and also triggers cleanup during relevant appliance and task
+operations. Telemetry observers are notified only after the ingestion transaction has
+committed, avoiding lock inversion between the database and observer callbacks.
+
+`MaintenanceService` implements user-triggered flushes exposed through
+`AdminHttpHandler` at `POST /api/admin/flush`. A default flush removes telemetry history,
+latest readings, completed tracking sessions and finished tasks while preserving
+appliances, active tracking sessions with their statistics and unfinished tasks. A full
+reset additionally removes appliance registrations but is rejected with `409 Conflict`
+while any active tracking session or `SCHEDULED`/`RUNNING` task exists. Both operations
+run transactionally and return counts of removed records.
+
+`CentralServer` wires the SQLite repositories, services and scheduler together and closes
+the database and background threads on shutdown. `Main` resolves the port and database
+path, with CLI `--db` taking precedence over the `INTELLISTOVE_DB` environment variable
+and then over the default `data/intellistove.db`, while retaining the legacy single
+numeric port argument.
 
 #### 6.3.4. Simulator and Dashboard Integration
 
@@ -216,17 +262,21 @@ The showcase simulator registers `fridge-1`, `oven-1`, `dishwasher-1` and `stove
 their respective capability lists. The fridge and dishwasher follow deterministic
 telemetry cycles, whereas the oven and stove remain `OFF` at ambient temperature with zero
 power until a task is active. Each `SimulatedApplianceController` polls tasks for its
-appliance, claims one pending task at a time, reports `RUNNING`, applies a simplified
-synthetic effect from `SimulatedAppliance` to subsequent telemetry readings and reports
-`COMPLETED` when the simulated duration or preheat target is reached. Cancelled tasks
-release the active synthetic effect without reporting completion, returning the oven or
-stove to its off state.
+appliance, claims the queue-head `SCHEDULED` task when idle, reports `RUNNING`, applies a
+simplified synthetic effect from `SimulatedAppliance` to subsequent telemetry readings and
+reports `COMPLETED` when the simulated duration or preheat target is reached. Cancelled
+tasks release the active synthetic effect without reporting completion, returning the oven
+or stove to its off state.
 
 The browser dashboard loads appliances, telemetry history, tracking state and tasks on
 each refresh. It renders tracking and task sections only when the appliance advertises
-the relevant capabilities. The task creation popup is generated dynamically: the task
-type selector lists only the appliance's supported task capabilities and the form fields
-are rebuilt from that task type's parameter schema when the selection changes.
+the relevant capabilities, displays `SCHEDULED` status and queue/schedule metadata, and
+updates task controls accordingly. The task creation popup is generated dynamically: the
+task type selector lists only the appliance's supported task capabilities and the form
+fields are rebuilt from that task type's parameter schema when the selection changes.
+A flush button opens a confirmation popup with a full-reset checkbox; checking it reveals
+an additional warning message in red, and the dashboard reports the flush result or
+conflict error and refreshes its data.
 
 ## 7. Pattern Usage Guidelines
 
@@ -242,7 +292,7 @@ PlantUML diagrams document the structure of the three major modules:
 
 - Central server: class diagram generated from the implemented Java classes.
 - Appliance controllers: class diagram generated from the implemented synthetic simulator classes in `org.ull.esit.appliances`. Real appliance hardware controllers are not implemented yet.
-- Clients (User Interface): component diagram for the static browser dashboard served from `src/main/resources/web`. The dashboard implements capability-gated tracking controls, task creation and cancellation, and the dynamic task popup; general configuration controls are not implemented yet.
+- Clients (User Interface): component diagram for the static browser dashboard served from `src/main/resources/web`. The dashboard implements capability-gated tracking controls, task queue display and cancellation, the dynamic task popup, and the flush confirmation popup with optional full reset; general configuration controls are not implemented yet.
 
 The diagram sources and rendered SVGs are stored in `docs/uml/` and embedded in `docs/uml/README.md`. Run `./scripts/generate-uml.sh` after Java source changes that affect a module diagram. The `.puml` and `.svg` files are generated and must not be edited manually.
 

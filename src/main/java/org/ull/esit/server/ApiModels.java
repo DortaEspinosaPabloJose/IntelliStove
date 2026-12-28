@@ -144,15 +144,18 @@ public final class ApiModels {
     /**
      * Task representation returned by task endpoints.
      *
-     * @param id           unique task identifier
-     * @param applianceId  target appliance identifier
-     * @param type         task type name
-     * @param parameters   validated task parameters
-     * @param status       current lifecycle status
-     * @param createdAt    creation timestamp
-     * @param startedAt    start timestamp, or {@code null} while pending or cancelled
-     * @param completedAt  terminal-state timestamp, or {@code null} while active
-     * @param errorMessage failure description, or {@code null}
+     * @param id               unique task identifier
+     * @param applianceId      target appliance identifier
+     * @param type             task type name
+     * @param parameters       validated task parameters
+     * @param status           current lifecycle status
+     * @param createdAt        creation timestamp
+     * @param startedAt        start timestamp, or {@code null} while scheduled or cancelled
+     * @param completedAt      terminal-state timestamp, or {@code null} while active
+     * @param errorMessage     failure description, or {@code null}
+     * @param queuePosition    1-based active queue position, or {@code null} when terminal
+     * @param scheduledStartAt estimated or actual start timestamp, or {@code null}
+     * @param scheduledEndAt   estimated completion timestamp, or {@code null}
      */
     public record TaskResponse(
             String id,
@@ -163,7 +166,10 @@ public final class ApiModels {
             String createdAt,
             String startedAt,
             String completedAt,
-            String errorMessage) {
+            String errorMessage,
+            Integer queuePosition,
+            String scheduledStartAt,
+            String scheduledEndAt) {
     }
 
     /**
@@ -204,6 +210,34 @@ public final class ApiModels {
     public record TrackingResponse(
             UsageSessionResponse active,
             List<UsageSessionResponse> completed) {
+    }
+
+    /**
+     * Request body for the admin flush endpoint.
+     *
+     * @param fullReset optional flag requesting a full reset including appliance
+     *                  registrations; defaults to {@code false} when omitted
+     */
+    public record FlushRequest(Boolean fullReset) {
+    }
+
+    /**
+     * Response body describing the records removed by an admin flush.
+     *
+     * @param fullReset                whether appliance registrations were included
+     * @param appliancesRemoved        registered appliances removed
+     * @param latestReadingsRemoved    latest telemetry readings removed
+     * @param telemetryReadingsRemoved telemetry history readings removed
+     * @param trackingSessionsRemoved  completed tracking sessions removed
+     * @param tasksRemoved             finished tasks removed
+     */
+    public record FlushResponse(
+            boolean fullReset,
+            int appliancesRemoved,
+            int latestReadingsRemoved,
+            int telemetryReadingsRemoved,
+            int trackingSessionsRemoved,
+            int tasksRemoved) {
     }
 
     /**

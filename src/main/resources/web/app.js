@@ -83,6 +83,16 @@ const taskFormError = document.getElementById("task-form-error");
 const taskTypeField = document.getElementById("task-type-field");
 const taskTypeSelect = document.getElementById("task-type-select");
 const taskFields = document.getElementById("task-fields");
+const flushButton = document.getElementById("flush-button");
+const flushModal = document.getElementById("flush-modal");
+const flushModalClose = document.getElementById("flush-modal-close");
+const flushCancelButton = document.getElementById("flush-cancel-button");
+const flushConfirmButton = document.getElementById("flush-confirm-button");
+const flushForm = document.getElementById("flush-form");
+const flushFullReset = document.getElementById("flush-full-reset");
+const flushFullResetWarning = document.getElementById("flush-full-reset-warning");
+const flushError = document.getElementById("flush-error");
+const adminMessage = document.getElementById("admin-message");
 
 let refreshInProgress = false;
 let modalAppliance = null;
@@ -268,7 +278,20 @@ function createTasksSection(appliance, tasks) {
         if (leftActive !== rightActive) {
             return leftActive - rightActive;
         }
-        return new Date(right.createdAt).getTime() - new Date(left.createdAt).getTime();
+        if (leftActive === 0) {
+            const leftPosition = Number.isFinite(left.queuePosition)
+                ? left.queuePosition
+                : Number.MAX_SAFE_INTEGER;
+            const rightPosition = Number.isFinite(right.queuePosition)
+                ? right.queuePosition
+                : Number.MAX_SAFE_INTEGER;
+            if (leftPosition !== rightPosition) {
+                return leftPosition - rightPosition;
+            }
+            return new Date(left.createdAt).getTime() - new Date(right.createdAt).getTime();
+        }
+        return new Date(right.completedAt || right.createdAt).getTime()
+            - new Date(left.completedAt || left.createdAt).getTime();
     }).slice(0, MAX_VISIBLE_TASKS);
 
     const list = el("div", "task-list");
@@ -543,21 +566,24 @@ function formatTaskSummary(task) {
 }
 
 function formatTaskTiming(task) {
-    if (task.status === "PENDING") {
-        return "Waiting for controller";
+    const schedule = formatTaskSchedule(task);
+    if (task.status === "SCHEDULED") {
+        return schedule ? `Waiting for controller · ${schedule}` : "Waiting for controller";
     }
     if (task.status === "RUNNING") {
+        let timing = "Running";
         const started = new Date(task.startedAt);
-        if (Number.isNaN(started.getTime())) {
-            return "Running";
+        if (!Number.isNaN(started.getTime())) {
+            const elapsedSeconds = Math.max(0, Math.floor((Date.now() - started.getTime()) / 1000));
+            const totalMinutes = taskTotalMinutes(task);
+            if (!totalMinutes) {
+                timing = `Running for ${formatDuration(elapsedSeconds)}`;
+            } else {
+                const remainingSeconds = Math.max(0, totalMinutes * 60 - elapsedSeconds);
+                timing = `Running · ${formatDuration(remainingSeconds)} left`;
+            }
         }
-        const elapsedSeconds = Math.max(0, Math.floor((Date.now() - started.getTime()) / 1000));
-        const totalMinutes = taskTotalMinutes(task);
-        if (!totalMinutes) {
-            return `Running for ${formatDuration(elapsedSeconds)}`;
-        }
-        const remainingSeconds = Math.max(0, totalMinutes * 60 - elapsedSeconds);
-        return `Running · ${formatDuration(remainingSeconds)} left`;
+        return schedule ? `${timing} · ${schedule}` : timing;
     }
     if (task.status === "FAILED") {
         return task.completedAt ? `Failed ${formatClock(task.completedAt)}` : "Failed";
@@ -566,6 +592,28 @@ function formatTaskTiming(task) {
         return task.completedAt ? `Cancelled ${formatClock(task.completedAt)}` : "Cancelled";
     }
     return task.completedAt ? `Completed ${formatClock(task.completedAt)}` : "Completed";
+}
+
+function formatTaskSchedule(task) {
+    if (!isTaskActive(task)) {
+        return "";
+    }
+    const parts = [];
+    if (Number.isFinite(task.queuePosition)) {
+        parts.push(`Queue #${task.queuePosition}`);
+    }
+    if (task.scheduledStartAt) {
+        const label = task.status === "RUNNING" ? "Started" : "Starts";
+        parts.push(`${label} ${formatClock(task.scheduledStartAt)}`);
+    } else if (task.status === "SCHEDULED") {
+        parts.push("start pending");
+    }
+    if (task.scheduledEndAt) {
+        parts.push(`Ends ${formatClock(task.scheduledEndAt)}`);
+    } else {
+        parts.push("end pending");
+    }
+    return parts.join(" · ");
 }
 
 function taskTotalMinutes(task) {
@@ -579,7 +627,7 @@ function taskTotalMinutes(task) {
 }
 
 function isTaskActive(task) {
-    return task.status === "PENDING" || task.status === "RUNNING";
+    return task.status === "SCHEDULED" || task.status === "RUNNING";
 }
 
 function formatDuration(totalSeconds) {
@@ -648,6 +696,66 @@ function el(tag, className, text) {
     return node;
 }
 
+function openFlushModal() {
+    flushFullReset.checked = false;
+    flushFullResetWarning.hidden = true;
+    flushError.hidden = true;
+    flushError.textContent = "";
+    flushConfirmButton.disabled = false;
+    flushModal.hidden = false;
+    flushFullReset.focus();
+}
+
+function closeFlushModal() {
+    flushModal.hidden = true;
+}
+
+function syncFlushWarning() {
+    flushFullResetWarning.hidden = !flushFullReset.checked;
+}
+
+async function submitFlush(event) {
+    event.preventDefault();
+    flushError.hidden = true;
+    flushError.textContent = "";
+    flushConfirmButton.disabled = true;
+    try {
+        const result = await sendAction(
+            "/api/admin/flush",
+            "POST",
+            {fullReset: flushFullReset.checked}
+        );
+        showAdminMessage(formatFlushResult(result), false);
+        closeFlushModal();
+        await refreshDashboard();
+    } catch (error) {
+        flushError.textContent = error.message;
+        flushError.hidden = false;
+        flushConfirmButton.disabled = false;
+    }
+}
+
+function formatFlushResult(result) {
+    if (!result) {
+        return "Flush complete.";
+    }
+    const removed = [
+        `${result.appliancesRemoved || 0} appliances`,
+        `${result.latestReadingsRemoved || 0} latest readings`,
+        `${result.telemetryReadingsRemoved || 0} telemetry readings`,
+        `${result.trackingSessionsRemoved || 0} tracking sessions`,
+        `${result.tasksRemoved || 0} tasks`
+    ];
+    const scope = result.fullReset ? "Full reset complete" : "Flush complete";
+    return `${scope}: removed ${removed.join(", ")}.`;
+}
+
+function showAdminMessage(text, isError) {
+    adminMessage.textContent = text;
+    adminMessage.className = isError ? "admin-message error" : "admin-message";
+    adminMessage.hidden = false;
+}
+
 taskTypeSelect.addEventListener("change", renderTaskFields);
 taskForm.addEventListener("submit", submitTaskForm);
 taskModalClose.addEventListener("click", closeTaskModal);
@@ -657,8 +765,23 @@ taskModal.addEventListener("click", (event) => {
         closeTaskModal();
     }
 });
+flushButton.addEventListener("click", openFlushModal);
+flushModalClose.addEventListener("click", closeFlushModal);
+flushCancelButton.addEventListener("click", closeFlushModal);
+flushFullReset.addEventListener("change", syncFlushWarning);
+flushForm.addEventListener("submit", submitFlush);
+flushModal.addEventListener("click", (event) => {
+    if (event.target === flushModal) {
+        closeFlushModal();
+    }
+});
 document.addEventListener("keydown", (event) => {
-    if (event.key === "Escape" && !taskModal.hidden) {
+    if (event.key !== "Escape") {
+        return;
+    }
+    if (!flushModal.hidden) {
+        closeFlushModal();
+    } else if (!taskModal.hidden) {
         closeTaskModal();
     }
 });

@@ -9,6 +9,7 @@ import org.ull.esit.model.ApplianceCapability;
 import org.ull.esit.model.ApplianceSnapshot;
 import org.ull.esit.model.ApplianceTask;
 import org.ull.esit.model.OperatingState;
+import org.ull.esit.model.ScheduledTask;
 import org.ull.esit.model.SensorReading;
 import org.ull.esit.model.TaskParameters;
 import org.ull.esit.model.TaskStatus;
@@ -308,7 +309,7 @@ public final class ApplianceHttpHandler implements HttpHandler {
                     request.targetTemperature(),
                     request.program(),
                     request.delayMinutes());
-            ApplianceTask task = taskService.createTask(applianceId, type, parameters);
+            ScheduledTask task = taskService.createTask(applianceId, type, parameters);
             sendJson(exchange, 201, toTaskResponse(task));
         } else {
             sendError(exchange, 405, "Method not allowed", "GET, POST");
@@ -326,7 +327,7 @@ public final class ApplianceHttpHandler implements HttpHandler {
         }
         TaskStatusRequest request = readBody(exchange, TaskStatusRequest.class);
         TaskStatus target = TaskStatus.parse(request.status());
-        ApplianceTask task = taskService.transitionTask(
+        ScheduledTask task = taskService.transitionTask(
                 applianceId, taskId, target, request.errorMessage());
         sendJson(exchange, 200, toTaskResponse(task));
     }
@@ -340,7 +341,7 @@ public final class ApplianceHttpHandler implements HttpHandler {
             sendError(exchange, 405, "Method not allowed", "POST");
             return;
         }
-        ApplianceTask task = taskService.cancelTask(applianceId, taskId);
+        ScheduledTask task = taskService.cancelTask(applianceId, taskId);
         sendJson(exchange, 200, toTaskResponse(task));
     }
 
@@ -435,9 +436,10 @@ public final class ApplianceHttpHandler implements HttpHandler {
     }
 
     /**
-     * Converts a task snapshot to its HTTP response representation.
+     * Converts a scheduled task view to its HTTP response representation.
      */
-    private TaskResponse toTaskResponse(ApplianceTask task) {
+    private TaskResponse toTaskResponse(ScheduledTask scheduledTask) {
+        ApplianceTask task = scheduledTask.task();
         TaskParameters parameters = task.parameters();
         return new TaskResponse(
                 task.id(),
@@ -453,7 +455,14 @@ public final class ApplianceHttpHandler implements HttpHandler {
                 task.createdAt().toString(),
                 task.startedAt() == null ? null : task.startedAt().toString(),
                 task.completedAt() == null ? null : task.completedAt().toString(),
-                task.errorMessage());
+                task.errorMessage(),
+                scheduledTask.queuePosition(),
+                scheduledTask.scheduledStartAt() == null
+                        ? null
+                        : scheduledTask.scheduledStartAt().toString(),
+                scheduledTask.scheduledEndAt() == null
+                        ? null
+                        : scheduledTask.scheduledEndAt().toString());
     }
 
     /**

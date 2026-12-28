@@ -1,5 +1,6 @@
 package org.ull.esit.service;
 
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.ull.esit.model.Appliance;
@@ -7,9 +8,13 @@ import org.ull.esit.model.ApplianceSnapshot;
 import org.ull.esit.model.SensorReading;
 import org.ull.esit.observer.ApplianceEvent;
 import org.ull.esit.observer.ApplianceEventPublisher;
-import org.ull.esit.observer.InMemoryTelemetryStore;
-import org.ull.esit.repository.InMemoryApplianceRepository;
+import org.ull.esit.repository.SqliteApplianceRepository;
+import org.ull.esit.repository.SqliteDatabase;
+import org.ull.esit.repository.SqliteTaskRepository;
+import org.ull.esit.repository.SqliteTelemetryRepository;
+import org.ull.esit.support.MutableClock;
 
+import java.nio.file.Path;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
@@ -25,17 +30,30 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 class ApplianceServiceTest {
 
+    private SqliteDatabase database;
+    private MutableClock clock;
     private ApplianceService service;
     private List<ApplianceEvent> events;
 
     @BeforeEach
     void setUp() {
+        database = new SqliteDatabase(Path.of(":memory:"));
+        SqliteApplianceRepository appliances = new SqliteApplianceRepository(database);
+        SqliteTelemetryRepository telemetry = new SqliteTelemetryRepository(database);
+        SqliteTaskRepository tasks = new SqliteTaskRepository(database);
+        clock = new MutableClock(Instant.parse("2026-01-01T10:00:00Z"));
+        RetentionService retentionService = new RetentionService(
+                telemetry, appliances, tasks, database, clock);
         ApplianceEventPublisher publisher = new ApplianceEventPublisher();
         events = new ArrayList<>();
         publisher.register(events::add);
-        InMemoryTelemetryStore telemetryStore = new InMemoryTelemetryStore();
-        publisher.register(telemetryStore);
-        service = new ApplianceService(new InMemoryApplianceRepository(), publisher, telemetryStore);
+        service = new ApplianceService(
+                appliances, telemetry, publisher, database, retentionService, clock);
+    }
+
+    @AfterEach
+    void tearDown() {
+        database.close();
     }
 
     @Test

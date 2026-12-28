@@ -9,6 +9,7 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.file.Path;
 import java.time.Instant;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -23,8 +24,8 @@ class SimulatedApplianceControllerTest {
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
     @Test
-    void claimsPendingTaskAndReportsCompletion() throws Exception {
-        try (CentralServer server = new CentralServer(0)) {
+    void claimsScheduledTaskAndReportsCompletion() throws Exception {
+        try (CentralServer server = new CentralServer(0, Path.of(":memory:"))) {
             server.start();
             String baseUrl = "http://localhost:" + server.getPort();
             SimulatorClient client = new SimulatorClient(baseUrl, MAPPER);
@@ -56,7 +57,7 @@ class SimulatedApplianceControllerTest {
 
     @Test
     void clearsActiveTaskWhenCancelledByDashboard() throws Exception {
-        try (CentralServer server = new CentralServer(0)) {
+        try (CentralServer server = new CentralServer(0, Path.of(":memory:"))) {
             server.start();
             String baseUrl = "http://localhost:" + server.getPort();
             SimulatorClient client = new SimulatorClient(baseUrl, MAPPER);

@@ -97,10 +97,11 @@ Windows.
    be cancelled from the task list.
 
 The simulator registers `fridge-1`, `oven-1`, `dishwasher-1` and `stove-1` and sends one
-reading per appliance every two seconds. Each simulated controller polls the task list,
-claims a pending task, changes its synthetic telemetry while the task runs and reports
-completion. If those appliances are already registered, the simulator resumes publishing
-telemetry instead of failing. Stop the simulator with Ctrl+C.
+reading per appliance every two seconds. The oven and stove stay `OFF` with zero power
+until a task is active. Each simulated controller polls the task list, claims a pending
+task, changes its synthetic telemetry while the task runs and reports completion. If
+those appliances are already registered, the simulator resumes publishing telemetry
+instead of failing. Stop the simulator with Ctrl+C.
 
 This is an in-memory demo: restarting the server clears registered appliances and
 telemetry history. Restart the simulator after the server so it can register appliances

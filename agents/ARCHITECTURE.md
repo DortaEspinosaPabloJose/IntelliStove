@@ -213,11 +213,14 @@ appliance hardware while allowing controllers to poll at their own cadence.
 #### 6.3.4. Simulator and Dashboard Integration
 
 The showcase simulator registers `fridge-1`, `oven-1`, `dishwasher-1` and `stove-1` with
-their respective capability lists. Each `SimulatedApplianceController` polls tasks for
-its appliance, claims one pending task at a time, reports `RUNNING`, applies a simplified
+their respective capability lists. The fridge and dishwasher follow deterministic
+telemetry cycles, whereas the oven and stove remain `OFF` at ambient temperature with zero
+power until a task is active. Each `SimulatedApplianceController` polls tasks for its
+appliance, claims one pending task at a time, reports `RUNNING`, applies a simplified
 synthetic effect from `SimulatedAppliance` to subsequent telemetry readings and reports
 `COMPLETED` when the simulated duration or preheat target is reached. Cancelled tasks
-release the active synthetic effect without reporting completion.
+release the active synthetic effect without reporting completion, returning the oven or
+stove to its off state.
 
 The browser dashboard loads appliances, telemetry history, tracking state and tasks on
 each refresh. It renders tracking and task sections only when the appliance advertises

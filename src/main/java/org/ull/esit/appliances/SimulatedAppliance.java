@@ -13,11 +13,13 @@ import java.util.List;
  * Definition of a synthetic appliance, its deterministic telemetry profile and simulated
  * task behavior.
  *
- * <p>Without an active task, each call to {@link #nextReading(Instant)} advances through a
- * fixed cycle of temperature, power usage and operating state values. The deterministic
- * cycles keep demos repeatable while still producing visibly changing data in the
- * dashboard. When a task is active its parameters override the normal cycle with a
- * simplified physical effect such as heating toward a target or reducing power.</p>
+ * <p>Without an active task, each call to {@link #nextReading(Instant)} reports the
+ * appliance's idle state. Fridge and dishwasher profiles advance through a fixed cycle of
+ * temperature, power usage and operating state values. Oven and stove profiles stay
+ * {@link OperatingState#OFF} at ambient temperature and zero power until a task is
+ * active. The deterministic behavior keeps demos repeatable. When a task is active its
+ * parameters override the normal reading with a simplified physical effect such as
+ * heating toward a target or reducing power.</p>
  */
 public final class SimulatedAppliance {
 
@@ -29,6 +31,7 @@ public final class SimulatedAppliance {
     private final String networkAddress;
     private final List<String> sensors;
     private final List<ApplianceCapability> capabilities;
+    private final boolean offByDefault;
     private final List<Double> temperatures;
     private final List<Double> powerUsages;
     private final List<OperatingState> operatingStates;
@@ -49,6 +52,7 @@ public final class SimulatedAppliance {
             String networkAddress,
             List<String> sensors,
             List<ApplianceCapability> capabilities,
+            boolean offByDefault,
             List<Double> temperatures,
             List<Double> powerUsages,
             List<OperatingState> operatingStates) {
@@ -60,6 +64,7 @@ public final class SimulatedAppliance {
         this.networkAddress = networkAddress;
         this.sensors = List.copyOf(sensors);
         this.capabilities = List.copyOf(capabilities);
+        this.offByDefault = offByDefault;
         this.temperatures = List.copyOf(temperatures);
         this.powerUsages = List.copyOf(powerUsages);
         this.operatingStates = List.copyOf(operatingStates);
@@ -87,6 +92,7 @@ public final class SimulatedAppliance {
                         ApplianceCapability.ECO_MODE,
                         ApplianceCapability.AUTO_SHUTOFF,
                         ApplianceCapability.DELAYED_START),
+                false,
                 List.of(3.8, 4.0, 4.2, 4.4, 4.6, 4.7, 4.5, 4.2, 3.9, 3.7, 3.6, 3.7),
                 List.of(112.0, 116.0, 120.0, 124.0, 128.0, 132.0, 118.0, 104.0,
                         94.0, 88.0, 86.0, 98.0),
@@ -106,8 +112,8 @@ public final class SimulatedAppliance {
     }
 
     /**
-     * Creates an oven profile with heating, holding and cooling phases plus baking,
-     * holding, preheating, eco and scheduling capabilities.
+     * Creates an oven profile that remains off until a task runs, with baking, holding,
+     * preheating, eco and scheduling capabilities.
      *
      * @return a simulated oven
      */
@@ -128,6 +134,7 @@ public final class SimulatedAppliance {
                         ApplianceCapability.AUTO_SHUTOFF,
                         ApplianceCapability.DELAYED_START,
                         ApplianceCapability.ECO_MODE),
+                true,
                 List.of(30.0, 65.0, 115.0, 165.0, 205.0, 220.0, 215.0, 190.0,
                         145.0, 95.0, 55.0, 34.0),
                 List.of(0.0, 2100.0, 2100.0, 2080.0, 2050.0, 820.0, 760.0, 310.0,
@@ -168,6 +175,7 @@ public final class SimulatedAppliance {
                         ApplianceCapability.ECO_MODE,
                         ApplianceCapability.DELAYED_START,
                         ApplianceCapability.AUTO_SHUTOFF),
+                false,
                 List.of(22.0, 26.0, 38.0, 52.0, 60.0, 62.0, 58.0, 50.0,
                         40.0, 30.0, 24.0, 22.0),
                 List.of(0.0, 160.0, 1680.0, 1740.0, 1700.0, 480.0, 360.0, 290.0,
@@ -188,8 +196,8 @@ public final class SimulatedAppliance {
     }
 
     /**
-     * Creates a stove profile with level-based heating and warm-holding, preheat, eco and
-     * scheduling capabilities.
+     * Creates a stove profile that remains off until a task runs, with level-based
+     * heating, warm-holding, preheat, eco and scheduling capabilities.
      *
      * @return a simulated stove
      */
@@ -210,6 +218,7 @@ public final class SimulatedAppliance {
                         ApplianceCapability.AUTO_SHUTOFF,
                         ApplianceCapability.DELAYED_START,
                         ApplianceCapability.ECO_MODE),
+                true,
                 List.of(24.0, 28.0, 40.0, 58.0, 76.0, 88.0, 82.0, 68.0,
                         50.0, 36.0, 27.0, 24.0),
                 List.of(0.0, 180.0, 620.0, 980.0, 1260.0, 1400.0, 1180.0, 760.0,
@@ -387,6 +396,9 @@ public final class SimulatedAppliance {
     }
 
     private SimulatedReading nextNormalReading(Instant timestamp) {
+        if (offByDefault) {
+            return reading(timestamp, temperatures.getFirst(), 0.0, OperatingState.OFF);
+        }
         int index = nextIndex;
         nextIndex = (nextIndex + 1) % temperatures.size();
         return new SimulatedReading(

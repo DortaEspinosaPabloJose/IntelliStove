@@ -16,6 +16,7 @@ package "org.ull.esit.appliances" {
     - networkAddress : String
     - sensors : List<String>
     - capabilities : List<ApplianceCapability>
+    - offByDefault : boolean
     - temperatures : List<Double>
     - powerUsages : List<Double>
     - operatingStates : List<OperatingState>
@@ -26,7 +27,7 @@ package "org.ull.esit.appliances" {
     - activeTaskStartedAt : Instant
     - initialTaskTemperature : double
     - taskTemperature : double
-    - SimulatedAppliance(id : String, name : String, type : String, manufacturer : String, model : String, networkAddress : String, sensors : List<String>, capabilities : List<ApplianceCapability>, temperatures : List<Double>, powerUsages : List<Double>, operatingStates : List<OperatingState>)
+    - SimulatedAppliance(id : String, name : String, type : String, manufacturer : String, model : String, networkAddress : String, sensors : List<String>, capabilities : List<ApplianceCapability>, offByDefault : boolean, temperatures : List<Double>, powerUsages : List<Double>, operatingStates : List<OperatingState>)
     {static} + fridge() : SimulatedAppliance
     {static} + oven() : SimulatedAppliance
     {static} + dishwasher() : SimulatedAppliance

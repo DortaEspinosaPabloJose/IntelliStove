@@ -3,6 +3,7 @@ package org.ull.esit.appliances;
 import org.junit.jupiter.api.Test;
 
 import org.ull.esit.model.ApplianceCapability;
+import org.ull.esit.model.OperatingState;
 import org.ull.esit.model.TaskParameters;
 import org.ull.esit.model.TaskType;
 
@@ -93,6 +94,34 @@ class SimulatedApplianceTest {
         assertFalse(stove.isTaskComplete(startedAt));
         stove.nextReading(startedAt.plusSeconds(15));
         assertTrue(stove.isTaskComplete(startedAt.plusSeconds(15)));
+    }
+
+    @Test
+    void ovenAndStoveStayOffUntilTaskRuns() {
+        List<SimulatedAppliance> appliances = List.of(
+                SimulatedAppliance.oven(),
+                SimulatedAppliance.stove());
+
+        for (SimulatedAppliance appliance : appliances) {
+            for (int index = 0; index < 12; index++) {
+                SimulatedReading reading = appliance.nextReading(
+                        TIMESTAMP.plusSeconds(index * 2L));
+                assertEquals(OperatingState.OFF, reading.operatingState());
+                assertEquals(0.0, reading.powerUsage());
+            }
+
+            Instant startedAt = TIMESTAMP.plusSeconds(30);
+            appliance.beginTask(TaskType.PREHEAT,
+                    new TaskParameters(null, null, 100.0, null, null), startedAt);
+            SimulatedReading active = appliance.nextReading(startedAt.plusSeconds(5));
+            assertEquals(OperatingState.ON, active.operatingState());
+            assertTrue(active.powerUsage() > 0.0);
+
+            appliance.clearTask();
+            SimulatedReading idle = appliance.nextReading(startedAt.plusSeconds(10));
+            assertEquals(OperatingState.OFF, idle.operatingState());
+            assertEquals(0.0, idle.powerUsage());
+        }
     }
 
     @Test

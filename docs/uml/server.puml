@@ -9,9 +9,17 @@ skinparam packageStyle rectangle
 package "org.ull.esit" {
   class Main {
     {static} - DEFAULT_PORT : int
+    {static} - DATABASE_ENV_VARIABLE : String
+    {static} - USAGE : String
     - Main()
     {static} + main(args : String[]) : void
-    {static} - parsePort(args : String[]) : int
+    {static} ~ parseConfiguration(args : String[], environment : Map<String, String>) : Configuration
+    {static} - requireDatabasePath(value : String) : String
+    {static} - parsePort(value : String) : int
+  }
+  class "Main.Configuration" as Main_Configuration <<record>> {
+    - port : int
+    - databasePath : Path
   }
 }
 
@@ -114,6 +122,12 @@ package "org.ull.esit.model" {
     STANDBY
     ERROR
   }
+  class ScheduledTask <<record>> {
+    - task : ApplianceTask
+    - queuePosition : Integer
+    - scheduledStartAt : Instant
+    - scheduledEndAt : Instant
+  }
   class SensorReading {
     - applianceId : String
     - timestamp : Instant
@@ -150,7 +164,7 @@ package "org.ull.esit.model" {
     - delayMinutes : Integer
   }
   enum TaskStatus {
-    PENDING
+    SCHEDULED
     RUNNING
     COMPLETED
     FAILED
@@ -173,8 +187,16 @@ package "org.ull.esit.model" {
     - applianceId : String
     - startedAt : Instant
     - endedAt : Instant
+    - readingCount : int
+    - temperatureCount : int
+    - currentTemperature : Double
+    - minimumTemperature : Double
+    - maximumTemperature : Double
+    - temperatureSum : double
+    + UsageSession(id : String, applianceId : String, startedAt : Instant, endedAt : Instant)
     + active() : boolean
     + stop(at : Instant) : UsageSession
+    + recordReading(reading : SensorReading) : UsageSession
   }
   class UsageSessionSummary <<record>> {
     - id : String
@@ -216,38 +238,153 @@ package "org.ull.esit.observer" {
   interface ApplianceObserver {
     + onApplianceUpdated(event : ApplianceEvent) : void
   }
-  class InMemoryTelemetryStore {
-    - readingsByAppliance : Map<String, List<SensorReading>>
-    + onApplianceUpdated(event : ApplianceEvent) : void
-    + readingsFor(applianceId : String) : List<SensorReading>
-  }
 }
 
 package "org.ull.esit.repository" {
-  class InMemoryApplianceRepository {
-    - appliances : Map<String, Appliance>
-    - latestReadings : Map<String, SensorReading>
+  interface ApplianceRepository {
     + add(appliance : Appliance) : boolean
     + findById(applianceId : String) : Optional<Appliance>
     + findAll() : List<Appliance>
-    + saveLatestReading(applianceId : String, reading : SensorReading) : void
+    + saveLatestReading(applianceId : String, reading : SensorReading, ingestedAt : Instant) : void
     + findLatestReading(applianceId : String) : Optional<SensorReading>
+    + deleteLatestReadingsBefore(cutoff : Instant) : int
+    + deleteAllLatestReadings() : int
+    + deleteAllAppliances() : int
   }
-  class InMemoryTaskRepository {
-    - tasks : Map<String, ApplianceTask>
+  class Instants {
+    {static} - STORAGE_FORMAT : DateTimeFormatter
+    - Instants()
+    {static} ~ encode(instant : Instant) : String
+    {static} ~ decode(value : String) : Instant
+  }
+  class PersistenceException {
+    + PersistenceException(message : String, cause : Throwable)
+  }
+  interface SqlWork {
+    + run(connection : Connection) : T
+  }
+  class SqliteApplianceRepository {
+    - database : SqliteDatabase
+    + SqliteApplianceRepository(database : SqliteDatabase)
+    + add(appliance : Appliance) : boolean
+    + findById(applianceId : String) : Optional<Appliance>
+    + findAll() : List<Appliance>
+    + saveLatestReading(applianceId : String, reading : SensorReading, ingestedAt : Instant) : void
+    + findLatestReading(applianceId : String) : Optional<SensorReading>
+    + deleteLatestReadingsBefore(cutoff : Instant) : int
+    + deleteAllLatestReadings() : int
+    + deleteAllAppliances() : int
+    - loadAppliance(connection : Connection, applianceId : String) : Optional<Appliance>
+    - insertOrderedValues(connection : Connection, table : String, valueColumn : String, applianceId : String, values : List<String>) : void
+    - loadOrderedValues(connection : Connection, table : String, valueColumn : String, applianceId : String) : List<String>
+    {static} - readReading(resultSet : ResultSet) : SensorReading
+    {static} ~ readNullableDouble(resultSet : ResultSet, column : String) : Double
+    {static} ~ setNullableDouble(statement : PreparedStatement, index : int, value : Double) : void
+    {static} ~ setNullableInteger(statement : PreparedStatement, index : int, value : Integer) : void
+    {static} ~ setNullableString(statement : PreparedStatement, index : int, value : String) : void
+  }
+  class SqliteDatabase {
+    {static} - SCHEMA_RESOURCE : String
+    - connection : Connection
+    - transactionDepth : int
+    - closed : boolean
+    + SqliteDatabase(databasePath : Path)
+    ~ query(work : SqlWork<T>) : T
+    ~ transaction(work : SqlWork<T>) : T
+    + run(work : Runnable) : void
+    + call(work : Supplier<T>) : T
+    + close() : void
+    {static} - prepareJdbcPath(databasePath : Path) : String
+    - configureConnection() : void
+    - initializeSchema() : void
+    {static} - readSchema() : String
+    - ensureOpen() : void
+    - rollbackQuietly(cause : Exception) : void
+    - restoreAutoCommit() : void
+  }
+  class SqliteTaskRepository {
+    {static} - TERMINAL_STATUS_LIST : String
+    - database : SqliteDatabase
+    + SqliteTaskRepository(database : SqliteDatabase)
     + save(task : ApplianceTask) : void
     + findById(taskId : String) : Optional<ApplianceTask>
     + findByAppliance(applianceId : String) : List<ApplianceTask>
+    + deleteFinishedBefore(cutoff : Instant) : int
+    + deleteFinished() : int
+    + deleteAll() : int
+    + hasActiveTasks() : boolean
+    {static} - exists(connection : Connection, taskId : String) : boolean
+    {static} - insert(connection : Connection, task : ApplianceTask) : void
+    {static} - update(connection : Connection, task : ApplianceTask) : void
+    {static} - bindTaskColumns(statement : PreparedStatement, task : ApplianceTask, offset : int) : void
+    {static} - nextQueueSequence(connection : Connection) : long
+    {static} - readTask(resultSet : ResultSet) : ApplianceTask
+    {static} - nullableInt(resultSet : ResultSet, column : String) : Integer
   }
-  class InMemoryUsageSessionRepository {
-    - sessions : Map<String, UsageSession>
+  class SqliteTelemetryRepository {
+    - database : SqliteDatabase
+    + SqliteTelemetryRepository(database : SqliteDatabase)
+    + append(applianceId : String, reading : SensorReading, ingestedAt : Instant) : void
+    + findByAppliance(applianceId : String) : List<SensorReading>
+    + deleteOlderThan(cutoff : Instant) : int
+    + deleteAll() : int
+    {static} - readReading(resultSet : ResultSet) : SensorReading
+  }
+  class SqliteUsageSessionRepository {
+    - database : SqliteDatabase
+    + SqliteUsageSessionRepository(database : SqliteDatabase)
     + save(session : UsageSession) : void
     + findByAppliance(applianceId : String) : List<UsageSession>
     + findActiveByAppliance(applianceId : String) : Optional<UsageSession>
+    + deleteById(sessionId : String) : boolean
+    + deleteCompleted() : int
+    + deleteAll() : int
+    + hasActiveSessions() : boolean
+    {static} - readSession(resultSet : ResultSet) : UsageSession
+  }
+  interface TaskRepository {
+    + save(task : ApplianceTask) : void
+    + findById(taskId : String) : Optional<ApplianceTask>
+    + findByAppliance(applianceId : String) : List<ApplianceTask>
+    + deleteFinishedBefore(cutoff : Instant) : int
+    + deleteFinished() : int
+    + deleteAll() : int
+    + hasActiveTasks() : boolean
+  }
+  interface TelemetryRepository {
+    + append(applianceId : String, reading : SensorReading, ingestedAt : Instant) : void
+    + findByAppliance(applianceId : String) : List<SensorReading>
+    + deleteOlderThan(cutoff : Instant) : int
+    + deleteAll() : int
+  }
+  interface TransactionManager {
+    + run(work : Runnable) : void
+    + call(work : Supplier<T>) : T
+  }
+  interface UsageSessionRepository {
+    + save(session : UsageSession) : void
+    + findByAppliance(applianceId : String) : List<UsageSession>
+    + findActiveByAppliance(applianceId : String) : Optional<UsageSession>
+    + deleteById(sessionId : String) : boolean
+    + deleteCompleted() : int
+    + deleteAll() : int
+    + hasActiveSessions() : boolean
   }
 }
 
 package "org.ull.esit.server" {
+  class AdminHttpHandler {
+    {static} - LOGGER : Logger
+    {static} - FLUSH_PATH : String
+    - maintenanceService : MaintenanceService
+    - mapper : ObjectMapper
+    + AdminHttpHandler(maintenanceService : MaintenanceService, mapper : ObjectMapper)
+    + handle(exchange : HttpExchange) : void
+    - readFullReset(exchange : HttpExchange) : boolean
+    - sendError(exchange : HttpExchange, status : int, message : String) : void
+    - sendError(exchange : HttpExchange, status : int, message : String, allowedMethods : String) : void
+    - sendJson(exchange : HttpExchange, status : int, body : Object) : void
+  }
   class ApiModels {
     - ApiModels()
   }
@@ -272,6 +409,17 @@ package "org.ull.esit.server" {
   }
   class "ApiModels.ErrorResponse" as ApiModels_ErrorResponse <<record>> {
     - error : String
+  }
+  class "ApiModels.FlushRequest" as ApiModels_FlushRequest <<record>> {
+    - fullReset : Boolean
+  }
+  class "ApiModels.FlushResponse" as ApiModels_FlushResponse <<record>> {
+    - fullReset : boolean
+    - appliancesRemoved : int
+    - latestReadingsRemoved : int
+    - telemetryReadingsRemoved : int
+    - trackingSessionsRemoved : int
+    - tasksRemoved : int
   }
   class "ApiModels.ReadingResponse" as ApiModels_ReadingResponse <<record>> {
     - applianceId : String
@@ -307,6 +455,9 @@ package "org.ull.esit.server" {
     - startedAt : String
     - completedAt : String
     - errorMessage : String
+    - queuePosition : Integer
+    - scheduledStartAt : String
+    - scheduledEndAt : String
   }
   class "ApiModels.TaskStatusRequest" as ApiModels_TaskStatusRequest <<record>> {
     - status : String
@@ -360,7 +511,7 @@ package "org.ull.esit.server" {
     - parseTimestamp(timestamp : String) : Instant
     - parseOperatingState(operatingState : String) : OperatingState
     - toResponse(snapshot : ApplianceSnapshot) : ApplianceResponse
-    - toTaskResponse(task : ApplianceTask) : TaskResponse
+    - toTaskResponse(scheduledTask : ScheduledTask) : TaskResponse
     - toTrackingResponse(state : UsageTrackingState) : TrackingResponse
     - toUsageSessionResponse(summary : UsageSessionSummary) : UsageSessionResponse
     - toReadingResponse(reading : SensorReading) : ReadingResponse
@@ -369,13 +520,21 @@ package "org.ull.esit.server" {
     - sendJson(exchange : HttpExchange, status : int, body : Object) : void
   }
   class CentralServer {
+    {static} + DEFAULT_DATABASE_PATH : Path
+    {static} - RETENTION_INTERVAL_SECONDS : long
     - server : HttpServer
     - executor : ExecutorService
+    - retentionScheduler : ScheduledExecutorService
+    - database : SqliteDatabase
+    - stopped : boolean
     + CentralServer(port : int)
+    + CentralServer(port : int, databasePath : Path)
+    + CentralServer(port : int, databasePath : Path, clock : Clock)
     + start() : void
     + getPort() : int
     + stop() : void
     + close() : void
+    {static} - purgeExpired(retentionService : RetentionService) : void
   }
   class StaticResourceHandler {
     {static} - RESOURCES : Map<String, Resource>
@@ -396,10 +555,13 @@ package "org.ull.esit.service" {
     + ApplianceNotFoundException(applianceId : String)
   }
   class ApplianceService {
-    - repository : InMemoryApplianceRepository
+    - repository : ApplianceRepository
+    - telemetryRepository : TelemetryRepository
     - publisher : ApplianceEventPublisher
-    - telemetryStore : InMemoryTelemetryStore
-    + ApplianceService(repository : InMemoryApplianceRepository, publisher : ApplianceEventPublisher, telemetryStore : InMemoryTelemetryStore)
+    - transactions : TransactionManager
+    - retentionService : RetentionService
+    - clock : Clock
+    + ApplianceService(repository : ApplianceRepository, telemetryRepository : TelemetryRepository, publisher : ApplianceEventPublisher, transactions : TransactionManager, retentionService : RetentionService, clock : Clock)
     + registerAppliance(appliance : Appliance) : Appliance
     + ingestReading(applianceId : String, reading : SensorReading) : void
     + listAppliances() : List<ApplianceSnapshot>
@@ -407,21 +569,63 @@ package "org.ull.esit.service" {
     + listTelemetry(applianceId : String) : List<SensorReading>
     - toSnapshot(appliance : Appliance) : ApplianceSnapshot
   }
+  class FlushConflictException {
+    + FlushConflictException(message : String)
+  }
+  class FlushResult <<record>> {
+    - fullReset : boolean
+    - appliancesRemoved : int
+    - latestReadingsRemoved : int
+    - telemetryReadingsRemoved : int
+    - trackingSessionsRemoved : int
+    - tasksRemoved : int
+  }
   class InvalidTaskTransitionException {
     + InvalidTaskTransitionException(current : TaskStatus, target : TaskStatus)
+    + InvalidTaskTransitionException(current : TaskStatus, target : TaskStatus, detail : String)
+  }
+  class MaintenanceService {
+    - applianceRepository : ApplianceRepository
+    - telemetryRepository : TelemetryRepository
+    - sessionRepository : UsageSessionRepository
+    - taskRepository : TaskRepository
+    - transactions : TransactionManager
+    + MaintenanceService(applianceRepository : ApplianceRepository, telemetryRepository : TelemetryRepository, sessionRepository : UsageSessionRepository, taskRepository : TaskRepository, transactions : TransactionManager)
+    + flush(fullReset : boolean) : FlushResult
+  }
+  class PurgeResult <<record>> {
+    - telemetryReadings : int
+    - latestReadings : int
+    - finishedTasks : int
+  }
+  class RetentionService {
+    {static} + RETENTION_WINDOW : Duration
+    - telemetryRepository : TelemetryRepository
+    - applianceRepository : ApplianceRepository
+    - taskRepository : TaskRepository
+    - transactions : TransactionManager
+    - clock : Clock
+    + RetentionService(telemetryRepository : TelemetryRepository, applianceRepository : ApplianceRepository, taskRepository : TaskRepository, transactions : TransactionManager, clock : Clock)
+    + purgeExpired() : PurgeResult
   }
   class TaskNotFoundException {
     + TaskNotFoundException(applianceId : String, taskId : String)
   }
   class TaskService {
-    - applianceRepository : InMemoryApplianceRepository
-    - taskRepository : InMemoryTaskRepository
+    - applianceRepository : ApplianceRepository
+    - taskRepository : TaskRepository
+    - transactions : TransactionManager
+    - retentionService : RetentionService
     - clock : Clock
-    + TaskService(applianceRepository : InMemoryApplianceRepository, taskRepository : InMemoryTaskRepository, clock : Clock)
-    + createTask(applianceId : String, type : TaskType, parameters : TaskParameters) : ApplianceTask
-    + listTasks(applianceId : String) : List<ApplianceTask>
-    + transitionTask(applianceId : String, taskId : String, target : TaskStatus, errorMessage : String) : ApplianceTask
-    + cancelTask(applianceId : String, taskId : String) : ApplianceTask
+    + TaskService(applianceRepository : ApplianceRepository, taskRepository : TaskRepository, transactions : TransactionManager, retentionService : RetentionService, clock : Clock)
+    + createTask(applianceId : String, type : TaskType, parameters : TaskParameters) : ScheduledTask
+    + listTasks(applianceId : String) : List<ScheduledTask>
+    + transitionTask(applianceId : String, taskId : String, target : TaskStatus, errorMessage : String) : ScheduledTask
+    + cancelTask(applianceId : String, taskId : String) : ScheduledTask
+    - requireQueueHead(applianceId : String, task : ApplianceTask) : void
+    - requireView(applianceId : String, taskId : String) : ScheduledTask
+    {static} - buildViews(tasks : List<ApplianceTask>, now : Instant) : List<ScheduledTask>
+    {static} - estimatedDuration(task : ApplianceTask) : Duration
     - requireAppliance(applianceId : String) : Appliance
     - requireTask(applianceId : String, taskId : String) : ApplianceTask
   }
@@ -432,24 +636,34 @@ package "org.ull.esit.service" {
     + UnsupportedCapabilityException(applianceId : String, capability : ApplianceCapability)
   }
   class UsageTrackingService {
-    - applianceRepository : InMemoryApplianceRepository
-    - telemetryStore : InMemoryTelemetryStore
-    - sessionRepository : InMemoryUsageSessionRepository
+    {static} - MAX_SESSIONS_PER_APPLIANCE : int
+    - applianceRepository : ApplianceRepository
+    - sessionRepository : UsageSessionRepository
+    - transactions : TransactionManager
     - clock : Clock
-    + UsageTrackingService(applianceRepository : InMemoryApplianceRepository, telemetryStore : InMemoryTelemetryStore, sessionRepository : InMemoryUsageSessionRepository, clock : Clock)
+    + UsageTrackingService(applianceRepository : ApplianceRepository, sessionRepository : UsageSessionRepository, transactions : TransactionManager, clock : Clock)
     + startTracking(applianceId : String) : UsageSessionSummary
     + stopTracking(applianceId : String) : UsageSessionSummary
+    + onApplianceUpdated(event : ApplianceEvent) : void
     + getTracking(applianceId : String) : UsageTrackingState
+    - evictOldestCompletedSessionsIfNeeded(applianceId : String) : void
     - requireAppliance(applianceId : String) : Appliance
     - requireTrackingCapableAppliance(applianceId : String) : void
-    - summarize(session : UsageSession, referenceInstant : Instant) : UsageSessionSummary
+    {static} - summarize(session : UsageSession, referenceInstant : Instant) : UsageSessionSummary
   }
 }
 
-InMemoryTelemetryStore ..|> ApplianceObserver
+SqliteApplianceRepository ..|> ApplianceRepository
+SqliteDatabase ..|> TransactionManager
+SqliteTaskRepository ..|> TaskRepository
+SqliteTelemetryRepository ..|> TelemetryRepository
+SqliteUsageSessionRepository ..|> UsageSessionRepository
+UsageTrackingService ..|> ApplianceObserver
 ApiModels +-- ApiModels_ApplianceResponse : nested
 ApiModels +-- ApiModels_CreateTaskRequest : nested
 ApiModels +-- ApiModels_ErrorResponse : nested
+ApiModels +-- ApiModels_FlushRequest : nested
+ApiModels +-- ApiModels_FlushResponse : nested
 ApiModels +-- ApiModels_ReadingResponse : nested
 ApiModels +-- ApiModels_RegisterApplianceRequest : nested
 ApiModels +-- ApiModels_TaskParametersResponse : nested
@@ -460,8 +674,10 @@ ApiModels +-- ApiModels_TrackingResponse : nested
 ApiModels +-- ApiModels_UsageSessionResponse : nested
 Appliance +-- Appliance_Builder : nested
 ConfigurationRequest +-- ConfigurationRequest_Builder : nested
+Main +-- Main_Configuration : nested
 SensorReading +-- SensorReading_Builder : nested
 StaticResourceHandler +-- StaticResourceHandler_Resource : nested
+AdminHttpHandler --> MaintenanceService : maintenanceService
 ApiModels_ApplianceResponse --> ApiModels_ReadingResponse : latestReading
 ApiModels_TaskResponse --> ApiModels_TaskParametersResponse : parameters
 ApiModels_TrackingResponse --> ApiModels_UsageSessionResponse : active
@@ -474,30 +690,49 @@ ApplianceHttpHandler --> ApplianceService : service
 ApplianceHttpHandler --> TaskService : taskService
 ApplianceHttpHandler --> UsageTrackingService : trackingService
 ApplianceService --> ApplianceEventPublisher : publisher
-ApplianceService --> InMemoryApplianceRepository : repository
-ApplianceService --> InMemoryTelemetryStore : telemetryStore
+ApplianceService --> ApplianceRepository : repository
+ApplianceService --> RetentionService : retentionService
+ApplianceService --> TelemetryRepository : telemetryRepository
+ApplianceService --> TransactionManager : transactions
 ApplianceSnapshot --> Appliance : appliance
 ApplianceSnapshot --> SensorReading : latestReading
 ApplianceTask --> TaskParameters : parameters
 ApplianceTask --> TaskStatus : status
 ApplianceTask --> TaskType : type
 Appliance_Builder --> ApplianceCapability : capabilities
-InMemoryApplianceRepository --> Appliance : appliances
-InMemoryApplianceRepository --> SensorReading : latestReadings
-InMemoryTaskRepository --> ApplianceTask : tasks
-InMemoryTelemetryStore --> SensorReading : readingsByAppliance
-InMemoryUsageSessionRepository --> UsageSession : sessions
+CentralServer --> SqliteDatabase : database
+MaintenanceService --> ApplianceRepository : applianceRepository
+MaintenanceService --> TaskRepository : taskRepository
+MaintenanceService --> TelemetryRepository : telemetryRepository
+MaintenanceService --> TransactionManager : transactions
+MaintenanceService --> UsageSessionRepository : sessionRepository
+RetentionService --> ApplianceRepository : applianceRepository
+RetentionService --> TaskRepository : taskRepository
+RetentionService --> TelemetryRepository : telemetryRepository
+RetentionService --> TransactionManager : transactions
+ScheduledTask --> ApplianceTask : task
 SensorReading --> OperatingState : operatingState
 SensorReading_Builder --> OperatingState : operatingState
+SqliteApplianceRepository --> SqliteDatabase : database
+SqliteTaskRepository --> SqliteDatabase : database
+SqliteTelemetryRepository --> SqliteDatabase : database
+SqliteUsageSessionRepository --> SqliteDatabase : database
 StaticResourceHandler --> StaticResourceHandler_Resource : RESOURCES
-TaskService --> InMemoryApplianceRepository : applianceRepository
-TaskService --> InMemoryTaskRepository : taskRepository
+TaskService --> ApplianceRepository : applianceRepository
+TaskService --> RetentionService : retentionService
+TaskService --> TaskRepository : taskRepository
+TaskService --> TransactionManager : transactions
 TaskType --> ApplianceCapability : capability
-UsageTrackingService --> InMemoryApplianceRepository : applianceRepository
-UsageTrackingService --> InMemoryTelemetryStore : telemetryStore
-UsageTrackingService --> InMemoryUsageSessionRepository : sessionRepository
+UsageTrackingService --> ApplianceRepository : applianceRepository
+UsageTrackingService --> TransactionManager : transactions
+UsageTrackingService --> UsageSessionRepository : sessionRepository
 UsageTrackingState --> UsageSessionSummary : active
 UsageTrackingState --> UsageSessionSummary : completed
+AdminHttpHandler ..> ApiModels_ErrorResponse
+AdminHttpHandler ..> ApiModels_FlushRequest
+AdminHttpHandler ..> ApiModels_FlushResponse
+AdminHttpHandler ..> FlushConflictException
+AdminHttpHandler ..> FlushResult
 Appliance ..> Appliance_Builder
 ApplianceEventPublisher ..> ApplianceEvent
 ApplianceHttpHandler ..> ApiModels_ApplianceResponse
@@ -520,6 +755,7 @@ ApplianceHttpHandler ..> ApplianceTask
 ApplianceHttpHandler ..> Appliance_Builder
 ApplianceHttpHandler ..> InvalidTaskTransitionException
 ApplianceHttpHandler ..> OperatingState
+ApplianceHttpHandler ..> ScheduledTask
 ApplianceHttpHandler ..> SensorReading
 ApplianceHttpHandler ..> TaskNotFoundException
 ApplianceHttpHandler ..> TaskParameters
@@ -530,6 +766,8 @@ ApplianceHttpHandler ..> UnsupportedCapabilityException
 ApplianceHttpHandler ..> UsageSessionSummary
 ApplianceHttpHandler ..> UsageTrackingState
 ApplianceObserver ..> ApplianceEvent
+ApplianceRepository ..> Appliance
+ApplianceRepository ..> SensorReading
 ApplianceService ..> Appliance
 ApplianceService ..> ApplianceAlreadyExistsException
 ApplianceService ..> ApplianceEvent
@@ -539,39 +777,77 @@ ApplianceService ..> SensorReading
 ApplianceTask ..> Validation
 Appliance_Builder ..> Appliance
 Appliance_Builder ..> Validation
+CentralServer ..> AdminHttpHandler
 CentralServer ..> ApplianceEventPublisher
 CentralServer ..> ApplianceHttpHandler
+CentralServer ..> ApplianceRepository
 CentralServer ..> ApplianceService
-CentralServer ..> InMemoryApplianceRepository
-CentralServer ..> InMemoryTaskRepository
-CentralServer ..> InMemoryTelemetryStore
-CentralServer ..> InMemoryUsageSessionRepository
+CentralServer ..> MaintenanceService
+CentralServer ..> RetentionService
+CentralServer ..> SqliteApplianceRepository
+CentralServer ..> SqliteTaskRepository
+CentralServer ..> SqliteTelemetryRepository
+CentralServer ..> SqliteUsageSessionRepository
 CentralServer ..> StaticResourceHandler
+CentralServer ..> TaskRepository
 CentralServer ..> TaskService
+CentralServer ..> TelemetryRepository
+CentralServer ..> UsageSessionRepository
 CentralServer ..> UsageTrackingService
 ConfigurationRequest ..> ConfigurationRequest_Builder
 ConfigurationRequest_Builder ..> ConfigurationRequest
 ConfigurationRequest_Builder ..> Validation
-InMemoryTelemetryStore ..> ApplianceEvent
 InvalidTaskTransitionException ..> TaskStatus
 Main ..> CentralServer
+Main ..> Main_Configuration
+MaintenanceService ..> FlushConflictException
+MaintenanceService ..> FlushResult
+RetentionService ..> PurgeResult
 SensorReading ..> SensorReading_Builder
 SensorReading_Builder ..> SensorReading
 SensorReading_Builder ..> Validation
+SqliteApplianceRepository ..> Appliance
+SqliteApplianceRepository ..> ApplianceCapability
+SqliteApplianceRepository ..> Appliance_Builder
+SqliteApplianceRepository ..> Instants
+SqliteApplianceRepository ..> OperatingState
+SqliteApplianceRepository ..> SensorReading
+SqliteDatabase ..> PersistenceException
+SqliteDatabase ..> SqlWork
+SqliteTaskRepository ..> ApplianceTask
+SqliteTaskRepository ..> Instants
+SqliteTaskRepository ..> SqliteApplianceRepository
+SqliteTaskRepository ..> TaskParameters
+SqliteTaskRepository ..> TaskStatus
+SqliteTaskRepository ..> TaskType
+SqliteTelemetryRepository ..> Appliance_Builder
+SqliteTelemetryRepository ..> Instants
+SqliteTelemetryRepository ..> OperatingState
+SqliteTelemetryRepository ..> SensorReading
+SqliteTelemetryRepository ..> SqliteApplianceRepository
+SqliteUsageSessionRepository ..> Instants
+SqliteUsageSessionRepository ..> SqliteApplianceRepository
+SqliteUsageSessionRepository ..> UsageSession
+TaskRepository ..> ApplianceTask
 TaskService ..> Appliance
 TaskService ..> ApplianceNotFoundException
 TaskService ..> ApplianceTask
 TaskService ..> InvalidTaskTransitionException
+TaskService ..> ScheduledTask
 TaskService ..> TaskNotFoundException
 TaskService ..> TaskParameters
 TaskService ..> TaskStatus
 TaskService ..> TaskType
 TaskService ..> UnsupportedCapabilityException
 TaskType ..> TaskParameters
+TelemetryRepository ..> SensorReading
 UnsupportedCapabilityException ..> ApplianceCapability
+UsageSession ..> SensorReading
 UsageSession ..> Validation
+UsageSessionRepository ..> UsageSession
 UsageTrackingService ..> Appliance
 UsageTrackingService ..> ApplianceCapability
+UsageTrackingService ..> ApplianceEvent
 UsageTrackingService ..> ApplianceNotFoundException
 UsageTrackingService ..> SensorReading
 UsageTrackingService ..> TrackingConflictException

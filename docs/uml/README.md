@@ -28,7 +28,8 @@ Source: [`appliances.puml`](appliances.puml)
 Component diagram for the static browser dashboard served from
 `src/main/resources/web` by the central server. The dashboard queries the
 central server's HTTP API, displays capability-gated tracking and task controls
-and provides a dynamic task creation popup.
+with queue metadata, provides a dynamic task creation popup, and exposes the
+flush confirmation popup with an optional full reset.
 
 ![Clients module diagram](clients.svg)
 

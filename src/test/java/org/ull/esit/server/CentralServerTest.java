@@ -5,24 +5,33 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.ull.esit.support.MutableClock;
 
 import java.io.IOException;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.file.Path;
+import java.time.Instant;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * Exercises the central server's HTTP/JSON API end to end against an ephemeral port.
+ * Exercises the central server's HTTP/JSON API end to end against an ephemeral port and
+ * an isolated SQLite database.
  */
 class CentralServerTest {
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
+    @TempDir
+    Path tempDir;
+
+    private Path databasePath;
     private CentralServer server;
     private HttpClient client;
     private String serverUrl;
@@ -30,11 +39,8 @@ class CentralServerTest {
 
     @BeforeEach
     void setUp() throws IOException {
-        server = new CentralServer(0);
-        server.start();
-        client = HttpClient.newHttpClient();
-        serverUrl = "http://localhost:" + server.getPort();
-        baseUrl = serverUrl + "/api/appliances";
+        databasePath = tempDir.resolve("intellistove.db");
+        startServer(databasePath);
     }
 
     @AfterEach
@@ -48,6 +54,10 @@ class CentralServerTest {
         assertEquals(200, index.statusCode());
         assertTrue(contentType(index).startsWith("text/html"));
         assertTrue(index.body().contains("IntelliStove"));
+        assertTrue(index.body().contains("task-modal"));
+        assertTrue(index.body().contains("flush-modal"));
+        assertTrue(index.body().contains("flush-full-reset"));
+        assertTrue(index.body().contains("flush-full-reset-warning"));
 
         HttpResponse<String> script = sendTo(serverUrl + "/app.js", "GET", null);
         assertEquals(200, script.statusCode());
@@ -55,7 +65,15 @@ class CentralServerTest {
         assertTrue(script.body().contains("/api/appliances"));
         assertTrue(script.body().contains("/tasks"));
         assertTrue(script.body().contains("/tracking"));
-        assertTrue(index.body().contains("task-modal"));
+        assertTrue(script.body().contains("/api/admin/flush"));
+        assertTrue(script.body().contains("SCHEDULED"));
+        assertTrue(script.body().contains("queuePosition"));
+        assertTrue(script.body().contains("scheduledStartAt"));
+        assertFalse(script.body().contains("PENDING"));
+
+        HttpResponse<String> styles = sendTo(serverUrl + "/styles.css", "GET", null);
+        assertEquals(200, styles.statusCode());
+        assertTrue(styles.body().contains(".status-scheduled"));
 
         HttpResponse<String> missing = sendTo(serverUrl + "/missing", "GET", null);
         assertEquals(404, missing.statusCode());
@@ -256,8 +274,13 @@ class CentralServerTest {
         assertEquals(201, created.statusCode());
         JsonNode createdBody = MAPPER.readTree(created.body());
         String taskId = createdBody.get("id").asText();
-        assertEquals("PENDING", createdBody.get("status").asText());
+        assertEquals("SCHEDULED", createdBody.get("status").asText());
         assertEquals(4, createdBody.get("parameters").get("level").asInt());
+        assertEquals(1, createdBody.get("queuePosition").asInt());
+        assertTrue(createdBody.has("scheduledStartAt"));
+        assertTrue(createdBody.has("scheduledEndAt"));
+        assertFalse(createdBody.has("startedAt"));
+        assertFalse(createdBody.has("completedAt"));
 
         assertEquals(400, post("/stove-1/tasks", """
                 {"type": "START_AT_LEVEL", "level": 9, "durationMinutes": 30}
@@ -325,6 +348,232 @@ class CentralServerTest {
     }
 
     @Test
+    void queuesTasksFifoAndAllowsOnlyTheQueueHeadToStart() throws Exception {
+        post("/", """
+                {
+                  "id": "stove-1",
+                  "name": "Kitchen stove",
+                  "type": "stove",
+                  "capabilities": ["START_AT_LEVEL"]
+                }
+                """);
+        String firstId = MAPPER.readTree(post("/stove-1/tasks", """
+                {"type": "START_AT_LEVEL", "level": 4, "durationMinutes": 30}
+                """).body()).get("id").asText();
+        String secondId = MAPPER.readTree(post("/stove-1/tasks", """
+                {"type": "START_AT_LEVEL", "level": 2, "durationMinutes": 10}
+                """).body()).get("id").asText();
+
+        assertEquals(409, send("PATCH", "/stove-1/tasks/" + secondId, """
+                {"status": "RUNNING"}
+                """).statusCode());
+
+        HttpResponse<String> firstRunning = send("PATCH", "/stove-1/tasks/" + firstId, """
+                {"status": "RUNNING"}
+                """);
+        assertEquals(200, firstRunning.statusCode());
+        JsonNode firstRunningBody = MAPPER.readTree(firstRunning.body());
+        assertEquals(1, firstRunningBody.get("queuePosition").asInt());
+        assertEquals(firstRunningBody.get("startedAt").asText(),
+                firstRunningBody.get("scheduledStartAt").asText());
+
+        JsonNode listed = MAPPER.readTree(get("/stove-1/tasks").body());
+        assertEquals(firstId, listed.get(0).get("id").asText());
+        assertEquals(1, listed.get(0).get("queuePosition").asInt());
+        assertEquals(secondId, listed.get(1).get("id").asText());
+        assertEquals(2, listed.get(1).get("queuePosition").asInt());
+        assertEquals(listed.get(0).get("scheduledEndAt").asText(),
+                listed.get(1).get("scheduledStartAt").asText());
+
+        assertEquals(409, send("PATCH", "/stove-1/tasks/" + secondId, """
+                {"status": "RUNNING"}
+                """).statusCode());
+        assertEquals(200, send("PATCH", "/stove-1/tasks/" + firstId, """
+                {"status": "COMPLETED"}
+                """).statusCode());
+        HttpResponse<String> secondRunning = send("PATCH", "/stove-1/tasks/" + secondId, """
+                {"status": "RUNNING"}
+                """);
+        assertEquals(200, secondRunning.statusCode());
+        assertEquals("RUNNING", MAPPER.readTree(secondRunning.body()).get("status").asText());
+    }
+
+    @Test
+    void persistsStateAcrossServerRestart() throws Exception {
+        post("/", """
+                {
+                  "id": "fridge-1",
+                  "name": "Kitchen fridge",
+                  "type": "refrigerator",
+                  "capabilities": ["USAGE_TRACKING", "START_AT_LEVEL"]
+                }
+                """);
+        assertEquals(201, post("/fridge-1/tracking", null).statusCode());
+        assertEquals(201, post("/fridge-1/telemetry", """
+                {"timestamp": "%s", "temperature": 4.5}
+                """.formatted(Instant.now().plusSeconds(1))).statusCode());
+        String taskId = MAPPER.readTree(post("/fridge-1/tasks", """
+                {"type": "START_AT_LEVEL", "level": 3, "durationMinutes": 30}
+                """).body()).get("id").asText();
+
+        server.stop();
+        startServer(databasePath);
+
+        JsonNode appliance = MAPPER.readTree(get("/fridge-1").body());
+        assertEquals(4.5, appliance.get("latestReading").get("temperature").asDouble());
+        JsonNode history = MAPPER.readTree(get("/fridge-1/telemetry").body());
+        assertEquals(1, history.size());
+        JsonNode tracking = MAPPER.readTree(get("/fridge-1/tracking").body());
+        assertEquals(1, tracking.get("active").get("readingCount").asInt());
+        assertEquals(4.5, tracking.get("active").get("currentTemperature").asDouble());
+        JsonNode tasks = MAPPER.readTree(get("/fridge-1/tasks").body());
+        assertEquals(1, tasks.size());
+        assertEquals(taskId, tasks.get(0).get("id").asText());
+        assertEquals("SCHEDULED", tasks.get(0).get("status").asText());
+        assertEquals(1, tasks.get(0).get("queuePosition").asInt());
+
+        String appendedId = MAPPER.readTree(post("/fridge-1/tasks", """
+                {"type": "START_AT_LEVEL", "level": 2, "durationMinutes": 10}
+                """).body()).get("id").asText();
+        JsonNode afterAppend = MAPPER.readTree(get("/fridge-1/tasks").body());
+        assertEquals(taskId, afterAppend.get(0).get("id").asText());
+        assertEquals(appendedId, afterAppend.get(1).get("id").asText());
+    }
+
+    @Test
+    void purgesExpiredDataOnOperationsUsingInjectedClock() throws Exception {
+        MutableClock clock = new MutableClock(Instant.parse("2026-01-01T10:00:00Z"));
+        try (CentralServer driven = new CentralServer(
+                0, tempDir.resolve("retention.db"), clock)) {
+            driven.start();
+            serverUrl = "http://localhost:" + driven.getPort();
+            baseUrl = serverUrl + "/api/appliances";
+
+            post("/", """
+                    {
+                      "id": "stove-1",
+                      "name": "Kitchen stove",
+                      "type": "stove",
+                      "capabilities": ["START_AT_LEVEL"]
+                    }
+                    """);
+            assertEquals(201, post("/stove-1/telemetry", """
+                    {"timestamp": "2026-01-01T10:00:00Z", "temperature": 180.0}
+                    """).statusCode());
+            String finishedId = MAPPER.readTree(post("/stove-1/tasks", """
+                    {"type": "START_AT_LEVEL", "level": 4, "durationMinutes": 30}
+                    """).body()).get("id").asText();
+            send("PATCH", "/stove-1/tasks/" + finishedId, """
+                    {"status": "RUNNING"}
+                    """);
+            send("PATCH", "/stove-1/tasks/" + finishedId, """
+                    {"status": "COMPLETED"}
+                    """);
+            String activeId = MAPPER.readTree(post("/stove-1/tasks", """
+                    {"type": "START_AT_LEVEL", "level": 3, "durationMinutes": 15}
+                    """).body()).get("id").asText();
+
+            clock.advanceSeconds(24 * 60 * 60 + 1);
+
+            JsonNode appliance = MAPPER.readTree(get("/stove-1").body());
+            assertFalse(appliance.has("latestReading"));
+            assertEquals(0, MAPPER.readTree(get("/stove-1/telemetry").body()).size());
+            JsonNode tasks = MAPPER.readTree(get("/stove-1/tasks").body());
+            assertEquals(1, tasks.size());
+            assertEquals(activeId, tasks.get(0).get("id").asText());
+            assertEquals("SCHEDULED", tasks.get(0).get("status").asText());
+        }
+    }
+
+    @Test
+    void adminFlushPreservesActiveStateAndGuardsFullReset() throws Exception {
+        post("/", """
+                {
+                  "id": "fridge-1",
+                  "name": "Kitchen fridge",
+                  "type": "refrigerator",
+                  "capabilities": ["USAGE_TRACKING", "START_AT_LEVEL"]
+                }
+                """);
+        assertEquals(201, post("/fridge-1/tracking", null).statusCode());
+        assertEquals(201, post("/fridge-1/telemetry", """
+                {"timestamp": "%s", "temperature": 4.5}
+                """.formatted(Instant.now().plusSeconds(1))).statusCode());
+        assertEquals(200, post("/fridge-1/tracking/stop", null).statusCode());
+        assertEquals(201, post("/fridge-1/tracking", null).statusCode());
+        assertEquals(201, post("/fridge-1/telemetry", """
+                {"timestamp": "%s", "temperature": 5.5}
+                """.formatted(Instant.now().plusSeconds(2))).statusCode());
+
+        String finishedTaskId = MAPPER.readTree(post("/fridge-1/tasks", """
+                {"type": "START_AT_LEVEL", "level": 3, "durationMinutes": 30}
+                """).body()).get("id").asText();
+        send("PATCH", "/fridge-1/tasks/" + finishedTaskId, """
+                {"status": "RUNNING"}
+                """);
+        send("PATCH", "/fridge-1/tasks/" + finishedTaskId, """
+                {"status": "COMPLETED"}
+                """);
+        String scheduledTaskId = MAPPER.readTree(post("/fridge-1/tasks", """
+                {"type": "START_AT_LEVEL", "level": 2, "durationMinutes": 15}
+                """).body()).get("id").asText();
+
+        HttpResponse<String> flush = adminFlush(null);
+        assertEquals(200, flush.statusCode());
+        JsonNode flushBody = MAPPER.readTree(flush.body());
+        assertFalse(flushBody.get("fullReset").asBoolean());
+        assertEquals(0, flushBody.get("appliancesRemoved").asInt());
+        assertEquals(1, flushBody.get("latestReadingsRemoved").asInt());
+        assertEquals(2, flushBody.get("telemetryReadingsRemoved").asInt());
+        assertEquals(1, flushBody.get("trackingSessionsRemoved").asInt());
+        assertEquals(1, flushBody.get("tasksRemoved").asInt());
+
+        JsonNode tracking = MAPPER.readTree(get("/fridge-1/tracking").body());
+        assertEquals(1, tracking.get("active").get("readingCount").asInt());
+        assertEquals(5.5, tracking.get("active").get("currentTemperature").asDouble());
+        assertEquals(0, tracking.get("completed").size());
+        JsonNode tasks = MAPPER.readTree(get("/fridge-1/tasks").body());
+        assertEquals(1, tasks.size());
+        assertEquals(scheduledTaskId, tasks.get(0).get("id").asText());
+        assertEquals("SCHEDULED", tasks.get(0).get("status").asText());
+        assertEquals(0, MAPPER.readTree(get("/fridge-1/telemetry").body()).size());
+        assertFalse(MAPPER.readTree(get("/fridge-1").body()).has("latestReading"));
+        assertEquals(1, MAPPER.readTree(get("/").body()).size());
+
+        HttpResponse<String> conflict = adminFlush("""
+                {"fullReset": true}
+                """);
+        assertEquals(409, conflict.statusCode());
+        assertTrue(MAPPER.readTree(conflict.body()).has("error"));
+        assertEquals(1, MAPPER.readTree(get("/").body()).size());
+        assertTrue(MAPPER.readTree(get("/fridge-1/tracking").body()).get("active").isObject());
+
+        assertEquals(200, post("/fridge-1/tracking/stop", null).statusCode());
+        assertEquals(200, post("/fridge-1/tasks/" + scheduledTaskId + "/cancel", null).statusCode());
+        HttpResponse<String> reset = adminFlush("""
+                {"fullReset": true}
+                """);
+        assertEquals(200, reset.statusCode());
+        JsonNode resetBody = MAPPER.readTree(reset.body());
+        assertTrue(resetBody.get("fullReset").asBoolean());
+        assertEquals(1, resetBody.get("appliancesRemoved").asInt());
+        assertEquals(1, resetBody.get("trackingSessionsRemoved").asInt());
+        assertEquals(1, resetBody.get("tasksRemoved").asInt());
+        assertEquals(0, MAPPER.readTree(get("/").body()).size());
+        assertEquals(404, get("/fridge-1").statusCode());
+    }
+
+    @Test
+    void rejectsInvalidAdminRequests() throws Exception {
+        HttpResponse<String> methodNotAllowed = sendTo(
+                serverUrl + "/api/admin/flush", "GET", null);
+        assertEquals(405, methodNotAllowed.statusCode());
+        assertEquals("POST", methodNotAllowed.headers().firstValue("Allow").orElse(""));
+        assertEquals(404, sendTo(serverUrl + "/api/admin/missing", "POST", "{}").statusCode());
+        assertEquals(400, adminFlush("{").statusCode());
+    }
+
+    @Test
     void returnsConflictAndNotFoundErrors() throws Exception {
         post("/", """
                 {"id": "fridge-1", "name": "Kitchen fridge", "type": "refrigerator"}
@@ -387,6 +636,18 @@ class CentralServerTest {
         HttpResponse<String> deleteTelemetry = send("DELETE", "/fridge-1/telemetry", null);
         assertEquals(405, deleteTelemetry.statusCode());
         assertEquals("GET, POST", deleteTelemetry.headers().firstValue("Allow").orElse(""));
+    }
+
+    private void startServer(Path path) throws IOException {
+        server = new CentralServer(0, path);
+        server.start();
+        client = HttpClient.newHttpClient();
+        serverUrl = "http://localhost:" + server.getPort();
+        baseUrl = serverUrl + "/api/appliances";
+    }
+
+    private HttpResponse<String> adminFlush(String body) throws Exception {
+        return sendTo(serverUrl + "/api/admin/flush", "POST", body);
     }
 
     private HttpResponse<String> get(String path) throws Exception {

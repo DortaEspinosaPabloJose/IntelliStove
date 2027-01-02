@@ -6,7 +6,7 @@ import java.time.Instant;
  * Immutable snapshot of an automatic task assigned to an appliance.
  *
  * <p>Timestamps are {@code null} while the corresponding lifecycle stage has not been
- * reached. {@code startedAt} is set when a controller claims a pending task;
+ * reached. {@code startedAt} is set when a controller claims a scheduled task;
  * {@code completedAt} is set for terminal states. {@code errorMessage} is only set for
  * {@link TaskStatus#FAILED} tasks.</p>
  *

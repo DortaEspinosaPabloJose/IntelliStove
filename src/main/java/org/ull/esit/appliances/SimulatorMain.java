@@ -15,10 +15,10 @@ import java.util.concurrent.TimeUnit;
  * Standalone synthetic appliance fleet that publishes artificial telemetry to the
  * central server.
  *
- * <p>The process registers a fridge, an oven, a dishwasher and a stove, polls automatic
- * tasks through the central server API and sends one reading per appliance every two
- * seconds. It is intended for showcases and manual verification; stop it with Ctrl+C when
- * the demo is finished.</p>
+ * <p>The process registers a fridge, an oven, a dishwasher and a stove, polls the
+ * queue-head scheduled automatic task through the central server API and sends one
+ * reading per appliance every two seconds. It is intended for showcases and manual
+ * verification; stop it with Ctrl+C when the demo is finished.</p>
  */
 public final class SimulatorMain {
 

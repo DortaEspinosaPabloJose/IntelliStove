@@ -12,9 +12,13 @@
         <h1>IntelliStove</h1>
         <p class="subtitle">Live appliance telemetry showcase</p>
     </div>
-    <div id="connection-status" class="status">Connecting...</div>
+    <div class="header-actions">
+        <div id="connection-status" class="status">Connecting...</div>
+        <button id="flush-button" class="button danger-outline" type="button">Flush data</button>
+    </div>
 </header>
 <main>
+    <p id="admin-message" class="admin-message" hidden></p>
     <section id="empty-state" class="empty-state" hidden>
         <h2>No appliances registered</h2>
         <p>Start the simulated appliance fleet to publish telemetry to the central server.</p>
@@ -41,6 +45,33 @@
             <div class="form-actions">
                 <button id="task-cancel-button" class="button secondary" type="button">Cancel</button>
                 <button class="button primary" type="submit">Add task</button>
+            </div>
+        </form>
+    </div>
+</div>
+
+<div id="flush-modal" class="modal-backdrop" hidden>
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="flush-modal-title">
+        <div class="modal-header">
+            <div>
+                <h2 id="flush-modal-title">Flush stored data</h2>
+                <p class="modal-subtitle">Clear telemetry history, completed tracking sessions and finished tasks.</p>
+            </div>
+            <button id="flush-modal-close" class="icon-button" type="button" aria-label="Close">×</button>
+        </div>
+        <form id="flush-form">
+            <p class="muted-line">Appliance registrations, active tracking sessions and scheduled or running tasks are preserved by a default flush.</p>
+            <label class="checkbox-field">
+                <input id="flush-full-reset" type="checkbox">
+                <span>Full reset: also remove appliance registrations</span>
+            </label>
+            <p id="flush-full-reset-warning" class="form-warning" hidden>
+                Warning: this removes all registered appliances and all stored data. It is rejected while an active tracking session or an unfinished task exists.
+            </p>
+            <p id="flush-error" class="form-error" hidden></p>
+            <div class="form-actions">
+                <button id="flush-cancel-button" class="button secondary" type="button">Cancel</button>
+                <button id="flush-confirm-button" class="button danger" type="submit">Flush data</button>
             </div>
         </form>
     </div>

@@ -8,8 +8,8 @@ import java.util.Locale;
  */
 public enum TaskStatus {
 
-    /** Created by the dashboard and waiting for the appliance controller to start it. */
-    PENDING,
+    /** Created by the dashboard and queued for later execution by the appliance controller. */
+    SCHEDULED,
 
     /** Claimed by the appliance controller and currently executing. */
     RUNNING,
@@ -35,10 +35,10 @@ public enum TaskStatus {
     /**
      * Returns whether this status represents an unfinished task.
      *
-     * @return {@code true} for {@link #PENDING} and {@link #RUNNING}
+     * @return {@code true} for {@link #SCHEDULED} and {@link #RUNNING}
      */
     public boolean isActive() {
-        return this == PENDING || this == RUNNING;
+        return this == SCHEDULED || this == RUNNING;
     }
 
     /**

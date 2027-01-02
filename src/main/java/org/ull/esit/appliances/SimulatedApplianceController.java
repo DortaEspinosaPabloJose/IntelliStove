@@ -10,9 +10,9 @@ import java.util.List;
  * Executes server-assigned tasks for one simulated appliance and produces its telemetry.
  *
  * <p>On every tick the controller polls the central server for tasks. It claims the
- * oldest pending task when idle, reports task completion when the simulated effect
+ * queue-head scheduled task when idle, reports task completion when the simulated effect
  * finishes, and clears task effects if the task was cancelled or removed. One active
- * task is executed at a time; remaining pending tasks wait for the appliance to become
+ * task is executed at a time; remaining scheduled tasks wait for the appliance to become
  * idle.</p>
  */
 final class SimulatedApplianceController {
@@ -84,7 +84,7 @@ final class SimulatedApplianceController {
             return;
         }
         for (SimulatedTask task : tasks) {
-            if (task.status() == TaskStatus.PENDING) {
+            if (task.status() == TaskStatus.SCHEDULED) {
                 client.updateTaskStatus(appliance.id(), task.id(), TaskStatus.RUNNING, null);
                 appliance.beginTask(task.type(), task.parameters(), timestamp);
                 activeTaskId = task.id();

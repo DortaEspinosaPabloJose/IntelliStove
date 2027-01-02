@@ -1,21 +1,23 @@
 package org.ull.esit.service;
 
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.ull.esit.model.Appliance;
 import org.ull.esit.model.ApplianceCapability;
 import org.ull.esit.model.SensorReading;
+import org.ull.esit.model.UsageSession;
 import org.ull.esit.model.UsageSessionSummary;
 import org.ull.esit.model.UsageTrackingState;
 import org.ull.esit.observer.ApplianceEvent;
-import org.ull.esit.observer.InMemoryTelemetryStore;
-import org.ull.esit.repository.InMemoryApplianceRepository;
-import org.ull.esit.repository.InMemoryUsageSessionRepository;
+import org.ull.esit.repository.SqliteApplianceRepository;
+import org.ull.esit.repository.SqliteDatabase;
+import org.ull.esit.repository.SqliteUsageSessionRepository;
+import org.ull.esit.support.MutableClock;
 
-import java.time.Clock;
+import java.nio.file.Path;
 import java.time.Instant;
-import java.time.ZoneId;
-import java.time.ZoneOffset;
+import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -25,32 +27,41 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * Verifies tracking session lifecycle, capability checks and telemetry summaries.
+ * Verifies tracking session lifecycle, capability checks, three-session retention and
+ * persisted telemetry summaries.
  */
 class UsageTrackingServiceTest {
 
+    private SqliteDatabase database;
+    private SqliteUsageSessionRepository sessions;
     private MutableClock clock;
-    private InMemoryTelemetryStore telemetryStore;
     private UsageTrackingService service;
+    private Appliance fridge;
 
     @BeforeEach
     void setUp() {
-        InMemoryApplianceRepository appliances = new InMemoryApplianceRepository();
-        telemetryStore = new InMemoryTelemetryStore();
+        database = new SqliteDatabase(Path.of(":memory:"));
+        SqliteApplianceRepository appliances = new SqliteApplianceRepository(database);
+        sessions = new SqliteUsageSessionRepository(database);
         clock = new MutableClock(Instant.parse("2026-01-01T10:00:00Z"));
-        service = new UsageTrackingService(
-                appliances, telemetryStore, new InMemoryUsageSessionRepository(), clock);
-        appliances.add(new Appliance.Builder()
+        service = new UsageTrackingService(appliances, sessions, database, clock);
+        fridge = new Appliance.Builder()
                 .id("fridge-1")
                 .name("Fridge")
                 .type("refrigerator")
                 .addCapability(ApplianceCapability.USAGE_TRACKING)
-                .build());
+                .build();
+        appliances.add(fridge);
         appliances.add(new Appliance.Builder()
                 .id("plain-1")
                 .name("Plain")
                 .type("other")
                 .build());
+    }
+
+    @AfterEach
+    void tearDown() {
+        database.close();
     }
 
     @Test
@@ -88,32 +99,68 @@ class UsageTrackingServiceTest {
         assertNull(completedState.active());
         assertEquals(1, completedState.completed().size());
         assertEquals(stopped.id(), completedState.completed().getFirst().id());
+        assertEquals(3, completedState.completed().getFirst().readingCount());
+        assertEquals(5.0, completedState.completed().getFirst().averageTemperature());
     }
 
     @Test
-    void retainsCompletedSessionsNewestFirst() {
-        UsageSessionSummary first = service.startTracking("fridge-1");
-        clock.advanceSeconds(10);
-        service.stopTracking("fridge-1");
-        clock.advanceSeconds(5);
-        UsageSessionSummary second = service.startTracking("fridge-1");
-        clock.advanceSeconds(20);
+    void retainsAtMostThreeSessionsNewestFirstAndEvictsOldestCompleted() {
+        UsageSessionSummary first = completedSession();
+        UsageSessionSummary second = completedSession();
+        UsageSessionSummary third = completedSession();
+
+        UsageSessionSummary fourth = service.startTracking("fridge-1");
 
         UsageTrackingState state = service.getTracking("fridge-1");
-        assertEquals(second.id(), state.active().id());
-        assertEquals(1, state.completed().size());
-        assertEquals(first.id(), state.completed().getFirst().id());
+        assertEquals(fourth.id(), state.active().id());
+        assertEquals(List.of(third.id(), second.id()),
+                state.completed().stream().map(UsageSessionSummary::id).toList());
+        assertFalse(state.completed().stream().anyMatch(session -> session.id().equals(first.id())));
+        assertEquals(3, sessions.findByAppliance("fridge-1").size());
+    }
+
+    @Test
+    void evictsOldestCompletedSessionsWhenPreExistingDataExceedsLimit() {
+        Instant base = clock.instant();
+        for (int index = 0; index < 5; index++) {
+            sessions.save(new UsageSession(
+                    "legacy-" + index,
+                    "fridge-1",
+                    base.plusSeconds(index),
+                    base.plusSeconds(index + 1)));
+        }
+
+        UsageSessionSummary active = service.startTracking("fridge-1");
+
+        List<UsageSession> stored = sessions.findByAppliance("fridge-1");
+        assertEquals(3, stored.size());
+        assertEquals(List.of(active.id(), "legacy-3", "legacy-4"),
+                stored.stream().map(UsageSession::id).toList());
+        assertTrue(stored.stream().anyMatch(session -> session.id().equals(active.id())));
     }
 
     @Test
     void rejectsConflictsUnsupportedCapabilitiesAndUnknownAppliances() {
-        service.startTracking("fridge-1");
+        UsageSessionSummary active = service.startTracking("fridge-1");
         assertThrows(TrackingConflictException.class, () -> service.startTracking("fridge-1"));
+        assertEquals(1, sessions.findByAppliance("fridge-1").size());
+        assertTrue(sessions.findActiveByAppliance("fridge-1").isPresent());
+        assertNotNull(active.id());
+
         service.stopTracking("fridge-1");
         assertThrows(TrackingConflictException.class, () -> service.stopTracking("fridge-1"));
         assertThrows(UnsupportedCapabilityException.class, () -> service.startTracking("plain-1"));
         assertThrows(ApplianceNotFoundException.class, () -> service.getTracking("missing"));
         assertThrows(ApplianceNotFoundException.class, () -> service.startTracking("missing"));
+    }
+
+    private UsageSessionSummary completedSession() {
+        UsageSessionSummary started = service.startTracking("fridge-1");
+        clock.advanceSeconds(10);
+        UsageSessionSummary stopped = service.stopTracking("fridge-1");
+        assertEquals(started.id(), stopped.id());
+        clock.advanceSeconds(1);
+        return stopped;
     }
 
     private void addReading(String applianceId, Instant timestamp, double temperature) {
@@ -122,39 +169,6 @@ class UsageTrackingServiceTest {
                 .timestamp(timestamp)
                 .temperature(temperature)
                 .build();
-        telemetryStore.onApplianceUpdated(new ApplianceEvent(
-                new Appliance.Builder()
-                        .id(applianceId)
-                        .name("Fridge")
-                        .type("refrigerator")
-                        .build(),
-                reading));
-    }
-
-    private static final class MutableClock extends Clock {
-        private Instant instant;
-
-        private MutableClock(Instant instant) {
-            this.instant = instant;
-        }
-
-        void advanceSeconds(long seconds) {
-            instant = instant.plusSeconds(seconds);
-        }
-
-        @Override
-        public ZoneId getZone() {
-            return ZoneOffset.UTC;
-        }
-
-        @Override
-        public Clock withZone(ZoneId zone) {
-            return this;
-        }
-
-        @Override
-        public Instant instant() {
-            return instant;
-        }
+        service.onApplianceUpdated(new ApplianceEvent(fridge, reading));
     }
 }

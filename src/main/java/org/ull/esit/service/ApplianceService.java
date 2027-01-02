@@ -5,9 +5,12 @@ import org.ull.esit.model.ApplianceSnapshot;
 import org.ull.esit.model.SensorReading;
 import org.ull.esit.observer.ApplianceEvent;
 import org.ull.esit.observer.ApplianceEventPublisher;
-import org.ull.esit.observer.InMemoryTelemetryStore;
-import org.ull.esit.repository.InMemoryApplianceRepository;
+import org.ull.esit.repository.ApplianceRepository;
+import org.ull.esit.repository.TelemetryRepository;
+import org.ull.esit.repository.TransactionManager;
 
+import java.time.Clock;
+import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 
@@ -15,42 +18,69 @@ import java.util.Optional;
  * Application service coordinating appliance registration, telemetry ingestion and
  * observer notifications.
  *
- * <p>The service combines the appliance repository, telemetry history store and event
- * publisher so that telemetry updates store the latest reading, retain history and notify
- * internal observers. Telemetry ingestion is synchronized to serialize updates and
- * preserve notification order.</p>
+ * <p>The service combines the appliance and telemetry repositories with the event
+ * publisher so that telemetry updates store the latest reading, append to persistent
+ * history and notify internal observers. Each ingestion is timestamped with the server
+ * clock and executed in a single transaction; observers are notified after that
+ * transaction commits so observer work cannot hold the database lock while acquiring
+ * other service locks. Relevant operations also trigger expired-data cleanup so
+ * retention is applied without waiting for the periodic background purge.</p>
  */
 public final class ApplianceService {
 
-    private final InMemoryApplianceRepository repository;
+    private final ApplianceRepository repository;
+    private final TelemetryRepository telemetryRepository;
     private final ApplianceEventPublisher publisher;
-    private final InMemoryTelemetryStore telemetryStore;
+    private final TransactionManager transactions;
+    private final RetentionService retentionService;
+    private final Clock clock;
 
     /**
-     * Creates a service backed by the supplied repository, event publisher and telemetry
-     * store.
+     * Creates a service backed by the supplied persistence dependencies, event publisher,
+     * retention service and clock.
      *
-     * @param repository     the appliance repository; must not be {@code null}
-     * @param publisher      the event publisher; must not be {@code null}
-     * @param telemetryStore the telemetry history store; must not be {@code null}
+     * @param repository          appliance repository; must not be {@code null}
+     * @param telemetryRepository telemetry history repository; must not be {@code null}
+     * @param publisher           event publisher; must not be {@code null}
+     * @param transactions        transaction coordinator shared with the repositories; must
+     *                            not be {@code null}
+     * @param retentionService    service applied to purge expired telemetry and tasks; must
+     *                            not be {@code null}
+     * @param clock               clock used to timestamp server ingestion; must not be
+     *                            {@code null}
      * @throws IllegalArgumentException if any dependency is {@code null}
      */
     public ApplianceService(
-            InMemoryApplianceRepository repository,
+            ApplianceRepository repository,
+            TelemetryRepository telemetryRepository,
             ApplianceEventPublisher publisher,
-            InMemoryTelemetryStore telemetryStore) {
+            TransactionManager transactions,
+            RetentionService retentionService,
+            Clock clock) {
         if (repository == null) {
             throw new IllegalArgumentException("repository is required");
+        }
+        if (telemetryRepository == null) {
+            throw new IllegalArgumentException("telemetryRepository is required");
         }
         if (publisher == null) {
             throw new IllegalArgumentException("publisher is required");
         }
-        if (telemetryStore == null) {
-            throw new IllegalArgumentException("telemetryStore is required");
+        if (transactions == null) {
+            throw new IllegalArgumentException("transactions is required");
+        }
+        if (retentionService == null) {
+            throw new IllegalArgumentException("retentionService is required");
+        }
+        if (clock == null) {
+            throw new IllegalArgumentException("clock is required");
         }
         this.repository = repository;
+        this.telemetryRepository = telemetryRepository;
         this.publisher = publisher;
-        this.telemetryStore = telemetryStore;
+        this.transactions = transactions;
+        this.retentionService = retentionService;
+        this.clock = clock;
     }
 
     /**
@@ -75,9 +105,10 @@ public final class ApplianceService {
     /**
      * Ingests a telemetry reading for a registered appliance.
      *
-     * <p>The reading's appliance identifier must match the requested appliance. The
-     * reading becomes the repository's latest reading for the appliance and is then
-     * published to registered observers.</p>
+     * <p>Expired data is purged first. The reading's appliance identifier must match the
+     * requested appliance. The reading becomes the repository's latest reading and is
+     * appended to persistent telemetry history with the server ingestion instant inside a
+     * transaction. Registered observers are notified after the transaction commits.</p>
      *
      * @param applianceId the identifier of the target appliance
      * @param reading     the telemetry reading to ingest; must not be {@code null}
@@ -92,9 +123,14 @@ public final class ApplianceService {
         if (!reading.applianceId().equals(applianceId)) {
             throw new IllegalArgumentException("reading applianceId must match the requested appliance");
         }
+        retentionService.purgeExpired();
         Appliance appliance = repository.findById(applianceId)
                 .orElseThrow(() -> new ApplianceNotFoundException(applianceId));
-        repository.saveLatestReading(applianceId, reading);
+        Instant ingestedAt = clock.instant();
+        transactions.run(() -> {
+            repository.saveLatestReading(applianceId, reading, ingestedAt);
+            telemetryRepository.append(applianceId, reading, ingestedAt);
+        });
         publisher.notifyObservers(new ApplianceEvent(appliance, reading));
     }
 
@@ -103,7 +139,8 @@ public final class ApplianceService {
      *
      * @return an immutable list of appliance snapshots
      */
-    public List<ApplianceSnapshot> listAppliances() {
+    public synchronized List<ApplianceSnapshot> listAppliances() {
+        retentionService.purgeExpired();
         return repository.findAll().stream()
                 .map(this::toSnapshot)
                 .toList();
@@ -115,7 +152,8 @@ public final class ApplianceService {
      * @param applianceId the appliance identifier
      * @return a snapshot of the appliance, or an empty optional when it is not registered
      */
-    public Optional<ApplianceSnapshot> getAppliance(String applianceId) {
+    public synchronized Optional<ApplianceSnapshot> getAppliance(String applianceId) {
+        retentionService.purgeExpired();
         return repository.findById(applianceId).map(this::toSnapshot);
     }
 
@@ -123,14 +161,15 @@ public final class ApplianceService {
      * Returns the telemetry history stored for a registered appliance.
      *
      * @param applianceId the appliance identifier
-     * @return the readings in notification order, or an empty list when none have been
+     * @return the readings in ingestion order, or an empty list when none have been
      *         ingested
      * @throws ApplianceNotFoundException if the appliance is not registered
      */
-    public List<SensorReading> listTelemetry(String applianceId) {
+    public synchronized List<SensorReading> listTelemetry(String applianceId) {
+        retentionService.purgeExpired();
         repository.findById(applianceId)
                 .orElseThrow(() -> new ApplianceNotFoundException(applianceId));
-        return telemetryStore.readingsFor(applianceId);
+        return telemetryRepository.findByAppliance(applianceId);
     }
 
     /**

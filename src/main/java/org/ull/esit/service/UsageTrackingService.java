@@ -6,67 +6,79 @@ import org.ull.esit.model.SensorReading;
 import org.ull.esit.model.UsageSession;
 import org.ull.esit.model.UsageSessionSummary;
 import org.ull.esit.model.UsageTrackingState;
-import org.ull.esit.observer.InMemoryTelemetryStore;
-import org.ull.esit.repository.InMemoryApplianceRepository;
-import org.ull.esit.repository.InMemoryUsageSessionRepository;
+import org.ull.esit.observer.ApplianceEvent;
+import org.ull.esit.observer.ApplianceObserver;
+import org.ull.esit.repository.ApplianceRepository;
+import org.ull.esit.repository.TransactionManager;
+import org.ull.esit.repository.UsageSessionRepository;
 
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
-import java.util.Objects;
 import java.util.UUID;
 
 /**
- * Application service managing usage-tracking sessions and their telemetry summaries.
+ * Application service managing usage-tracking sessions and their accumulated statistics.
  *
- * <p>A single appliance may have at most one active session at a time. Tracked values
- * are derived from the in-memory telemetry history using reading timestamps between the
- * session start and end instants. Mutating operations are synchronized to enforce the
- * one-active-session invariant.</p>
+ * <p>A single appliance may have at most one active session at a time and at most three
+ * sessions in total including the active one. Starting a new session evicts the oldest
+ * completed session when the limit would be exceeded; active sessions are never evicted.
+ * Statistics are accumulated as telemetry events arrive and persisted with the session so
+ * they remain available after telemetry retention cleanup or a data flush. Mutating
+ * operations are synchronized and transactional.</p>
  */
-public final class UsageTrackingService {
+public final class UsageTrackingService implements ApplianceObserver {
 
-    private final InMemoryApplianceRepository applianceRepository;
-    private final InMemoryTelemetryStore telemetryStore;
-    private final InMemoryUsageSessionRepository sessionRepository;
+    private static final int MAX_SESSIONS_PER_APPLIANCE = 3;
+
+    private final ApplianceRepository applianceRepository;
+    private final UsageSessionRepository sessionRepository;
+    private final TransactionManager transactions;
     private final Clock clock;
 
     /**
      * Creates a tracking service backed by the supplied dependencies and clock.
      *
-     * @param applianceRepository repository used to validate appliances and capabilities
-     * @param telemetryStore      source of telemetry readings; must not be {@code null}
+     * @param applianceRepository repository used to validate appliances and capabilities;
+     *                            must not be {@code null}
      * @param sessionRepository   tracking session store; must not be {@code null}
-     * @param clock               clock used for session start, stop and elapsed time
+     * @param transactions        transaction coordinator shared with the repositories; must
+     *                            not be {@code null}
+     * @param clock               clock used for session start, stop and elapsed time; must
+     *                            not be {@code null}
      * @throws IllegalArgumentException if any dependency is {@code null}
      */
     public UsageTrackingService(
-            InMemoryApplianceRepository applianceRepository,
-            InMemoryTelemetryStore telemetryStore,
-            InMemoryUsageSessionRepository sessionRepository,
+            ApplianceRepository applianceRepository,
+            UsageSessionRepository sessionRepository,
+            TransactionManager transactions,
             Clock clock) {
         if (applianceRepository == null) {
             throw new IllegalArgumentException("applianceRepository is required");
         }
-        if (telemetryStore == null) {
-            throw new IllegalArgumentException("telemetryStore is required");
-        }
         if (sessionRepository == null) {
             throw new IllegalArgumentException("sessionRepository is required");
+        }
+        if (transactions == null) {
+            throw new IllegalArgumentException("transactions is required");
         }
         if (clock == null) {
             throw new IllegalArgumentException("clock is required");
         }
         this.applianceRepository = applianceRepository;
-        this.telemetryStore = telemetryStore;
         this.sessionRepository = sessionRepository;
+        this.transactions = transactions;
         this.clock = clock;
     }
 
     /**
      * Starts a usage-tracking session for an appliance.
+     *
+     * <p>If the appliance already has three sessions stored, the oldest completed session
+     * is deleted before the new active session is saved.</p>
      *
      * @param applianceId the appliance identifier
      * @return the summary of the newly started active session
@@ -75,16 +87,19 @@ public final class UsageTrackingService {
      * @throws TrackingConflictException      if a tracking session is already active
      */
     public synchronized UsageSessionSummary startTracking(String applianceId) {
-        requireTrackingCapableAppliance(applianceId);
-        if (sessionRepository.findActiveByAppliance(applianceId).isPresent()) {
-            throw new TrackingConflictException(
-                    "Tracking is already active for appliance: " + applianceId);
-        }
-        Instant now = clock.instant();
-        UsageSession session = new UsageSession(
-                UUID.randomUUID().toString(), applianceId, now, null);
-        sessionRepository.save(session);
-        return summarize(session, now);
+        return transactions.call(() -> {
+            requireTrackingCapableAppliance(applianceId);
+            if (sessionRepository.findActiveByAppliance(applianceId).isPresent()) {
+                throw new TrackingConflictException(
+                        "Tracking is already active for appliance: " + applianceId);
+            }
+            evictOldestCompletedSessionsIfNeeded(applianceId);
+            Instant now = clock.instant();
+            UsageSession session = new UsageSession(
+                    UUID.randomUUID().toString(), applianceId, now, null);
+            sessionRepository.save(session);
+            return summarize(session, now);
+        });
     }
 
     /**
@@ -97,13 +112,33 @@ public final class UsageTrackingService {
      * @throws TrackingConflictException      if no session is active
      */
     public synchronized UsageSessionSummary stopTracking(String applianceId) {
-        requireTrackingCapableAppliance(applianceId);
-        UsageSession active = sessionRepository.findActiveByAppliance(applianceId)
-                .orElseThrow(() -> new TrackingConflictException(
-                        "No active tracking session for appliance: " + applianceId));
-        UsageSession stopped = active.stop(clock.instant());
-        sessionRepository.save(stopped);
-        return summarize(stopped, stopped.endedAt());
+        return transactions.call(() -> {
+            requireTrackingCapableAppliance(applianceId);
+            UsageSession active = sessionRepository.findActiveByAppliance(applianceId)
+                    .orElseThrow(() -> new TrackingConflictException(
+                            "No active tracking session for appliance: " + applianceId));
+            UsageSession stopped = active.stop(clock.instant());
+            sessionRepository.save(stopped);
+            return summarize(stopped, stopped.endedAt());
+        });
+    }
+
+    /**
+     * Incorporates a telemetry event into the appliance's active tracking session, if one
+     * exists and the reading timestamp is not before the session start.
+     *
+     * @param event the published appliance event
+     */
+    @Override
+    public synchronized void onApplianceUpdated(ApplianceEvent event) {
+        if (event == null) {
+            throw new IllegalArgumentException("event is required");
+        }
+        SensorReading reading = event.reading();
+        transactions.run(() -> sessionRepository
+                .findActiveByAppliance(reading.applianceId())
+                .filter(session -> !reading.timestamp().isBefore(session.startedAt()))
+                .ifPresent(session -> sessionRepository.save(session.recordReading(reading))));
     }
 
     /**
@@ -122,7 +157,7 @@ public final class UsageTrackingService {
                         .thenComparing(UsageSession::id))
                 .toList();
         UsageSessionSummary active = null;
-        List<UsageSessionSummary> completed = new java.util.ArrayList<>();
+        List<UsageSessionSummary> completed = new ArrayList<>();
         for (UsageSession session : sessions) {
             UsageSessionSummary summary = summarize(session, now);
             if (session.active()) {
@@ -132,6 +167,23 @@ public final class UsageTrackingService {
             }
         }
         return new UsageTrackingState(active, completed);
+    }
+
+    private void evictOldestCompletedSessionsIfNeeded(String applianceId) {
+        List<UsageSession> sessions = new ArrayList<>(
+                sessionRepository.findByAppliance(applianceId));
+        while (sessions.size() >= MAX_SESSIONS_PER_APPLIANCE) {
+            UsageSession oldestCompleted = sessions.stream()
+                    .filter(session -> !session.active())
+                    .min(Comparator.comparing(UsageSession::startedAt)
+                            .thenComparing(UsageSession::id))
+                    .orElse(null);
+            if (oldestCompleted == null) {
+                return;
+            }
+            sessionRepository.deleteById(oldestCompleted.id());
+            sessions.remove(oldestCompleted);
+        }
     }
 
     private Appliance requireAppliance(String applianceId) {
@@ -147,25 +199,13 @@ public final class UsageTrackingService {
         }
     }
 
-    private UsageSessionSummary summarize(UsageSession session, Instant referenceInstant) {
+    private static UsageSessionSummary summarize(UsageSession session, Instant referenceInstant) {
         Instant endInstant = session.endedAt() == null ? referenceInstant : session.endedAt();
         long durationSeconds = Math.max(
                 0, Duration.between(session.startedAt(), endInstant).toSeconds());
-        List<SensorReading> readings = telemetryStore.readingsFor(session.applianceId()).stream()
-                .filter(reading -> !reading.timestamp().isBefore(session.startedAt()))
-                .filter(reading -> session.endedAt() == null
-                        || !reading.timestamp().isAfter(session.endedAt()))
-                .toList();
-        List<Double> temperatures = readings.stream()
-                .map(SensorReading::temperature)
-                .filter(Objects::nonNull)
-                .toList();
-        Double current = temperatures.isEmpty() ? null : temperatures.getLast();
-        Double minimum = temperatures.stream().min(Double::compareTo).orElse(null);
-        Double maximum = temperatures.stream().max(Double::compareTo).orElse(null);
-        Double average = temperatures.isEmpty()
+        Double average = session.temperatureCount() == 0
                 ? null
-                : temperatures.stream().mapToDouble(Double::doubleValue).average().orElseThrow();
+                : session.temperatureSum() / session.temperatureCount();
         return new UsageSessionSummary(
                 session.id(),
                 session.applianceId(),
@@ -173,10 +213,10 @@ public final class UsageTrackingService {
                 session.endedAt(),
                 session.active(),
                 durationSeconds,
-                readings.size(),
-                current,
-                minimum,
-                maximum,
+                session.readingCount(),
+                session.currentTemperature(),
+                session.minimumTemperature(),
+                session.maximumTemperature(),
                 average);
     }
 }
